@@ -1,0 +1,468 @@
+<#
+=====================================================================
+ ARMAGEDON - central de testes Global LED (PC principal de testes)
+ Controla o notebook ligado pelo cabo (rede de teste 192.168.50.x).
+
+ Como funciona: este script e o "motor". Ele abre um servidor so para
+ ESTE PC (http://127.0.0.1, com codigo aleatorio a cada abertura) e
+ mostra a interface (pasta ui\) numa janela propria do Edge em modo app.
+ Quando a janela fecha, o motor encerra sozinho.
+
+ Credencial: 192.168.50.2\Global + campo SenhaTeste do rede-teste.json.
+ A senha NUNCA e exibida, gravada em log nem enviada a interface: so o
+ CAMINHO do arquivo fica salvo em %APPDATA%\Armagedon\config.json.
+=====================================================================
+#>
+param([switch]$SemJanela)
+
+$ErrorActionPreference = 'Continue'
+Add-Type -AssemblyName System.Windows.Forms, System.Web
+
+$script:Versao   = '1.0.0'
+$script:IpPc     = '192.168.50.1'
+$script:IpNote   = '192.168.50.2'
+$script:Usuario  = '192.168.50.2\Global'
+$script:Pasta    = $PSScriptRoot
+$script:PastaUi  = Join-Path $PSScriptRoot 'ui'
+$script:PastaCfg = Join-Path $env:APPDATA 'Armagedon'
+$script:ArqCfg   = Join-Path $script:PastaCfg 'config.json'
+$script:PastaDiag = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Armagedon\Diagnosticos'
+New-Item -ItemType Directory -Path $script:PastaCfg -Force | Out-Null
+
+. (Join-Path $PSScriptRoot 'remoto.ps1')
+
+# ---------------------------------------------------------------------
+# Estado (o que a interface le em /api/estado)
+# ---------------------------------------------------------------------
+$script:S = @{
+    Conectado = $false; Info = $null; Pc = $null
+    Cred = $false; CredArq = ''; Kit = ''
+    Etapa = @{ Rodando = ''; Agendada = ''; Arquivo = ''; Total = 0 }
+    Painel = @(); PainelEm = ''
+    Ocupado = @{}
+}
+$script:Cred = $null
+$script:Log = New-Object Collections.Generic.List[string]
+$script:LogBase = 0          # quantas linhas antigas ja foram descartadas
+$script:LogGeracao = 0       # muda quando troca de arquivo de log
+$script:LogArq = ''; $script:LogTotalRemoto = 0
+$script:Avisos = New-Object Collections.ArrayList
+$script:AvisoId = 0
+
+function Add-Aviso([string]$texto, [string]$nivel = 'info') {
+    $script:AvisoId++
+    [void]$script:Avisos.Add(@{ id = $script:AvisoId; hora = (Get-Date -Format 'HH:mm:ss'); nivel = $nivel; texto = $texto })
+    while ($script:Avisos.Count -gt 200) { $script:Avisos.RemoveAt(0) }
+}
+
+# ---------------------------------------------------------------------
+# Configuracao (so caminhos, nunca a senha)
+# ---------------------------------------------------------------------
+function Get-Cfg { try { Get-Content $script:ArqCfg -Raw -ErrorAction Stop | ConvertFrom-Json } catch { [pscustomobject]@{ RedeTeste = ''; Kit = '' } } }
+function Save-Cfg {
+    [ordered]@{ RedeTeste = $script:S.CredArq; Kit = $script:S.Kit } | ConvertTo-Json | Set-Content $script:ArqCfg -Encoding UTF8
+}
+
+function Find-Acima([string]$relativo) {
+    foreach ($ini in @($script:Pasta, (Get-Location).Path)) {
+        $d = $ini
+        while ($d) {
+            $c = Join-Path $d $relativo
+            if (Test-Path -LiteralPath $c) { return $c }
+            $p = Split-Path -Parent $d; if (-not $p -or $p -eq $d) { break }; $d = $p
+        }
+    }
+    return ''
+}
+
+function Set-Credencial([string]$arq) {
+    $script:Cred = $null; $script:S.Cred = $false; $script:S.CredArq = $arq
+    if (-not $arq -or -not (Test-Path -LiteralPath $arq)) { return }
+    try {
+        $senha = [string]((Get-Content -LiteralPath $arq -Raw -ErrorAction Stop | ConvertFrom-Json).SenhaTeste)
+        if ($senha) {
+            $script:Cred = New-Object Management.Automation.PSCredential($script:Usuario, (ConvertTo-SecureString $senha -AsPlainText -Force))
+            $script:S.Cred = $true
+        }
+        $senha = $null
+    } catch { }
+}
+
+function Initialize-Cfg {
+    $cfg = Get-Cfg
+    $arq = if ($cfg.RedeTeste -and (Test-Path -LiteralPath $cfg.RedeTeste)) { $cfg.RedeTeste } else { Find-Acima 'instaladores-locais\rede-teste.json' }
+    Set-Credencial $arq
+    $kit = if ($cfg.Kit -and (Test-Path -LiteralPath (Join-Path $cfg.Kit 'ConfiguradorPainelLED.ps1'))) { $cfg.Kit } else {
+        $k = Find-Acima 'public\downloads\ConfiguradorPainelLED.ps1'; if ($k) { Split-Path $k } else { '' } }
+    $script:S.Kit = $kit
+    Save-Cfg
+}
+
+# ---------------------------------------------------------------------
+# Trabalho em segundo plano
+# ---------------------------------------------------------------------
+$script:Pool = [runspacefactory]::CreateRunspacePool(1, 6); $script:Pool.Open()
+$script:Tarefas = New-Object Collections.ArrayList
+
+function Start-Tarefa([string]$Chave, [scriptblock]$Trabalho, [object[]]$Argumentos = @(), [scriptblock]$Fim) {
+    if ($Chave) { if ($script:S.Ocupado[$Chave]) { return $false }; $script:S.Ocupado[$Chave] = $true }
+    $ps = [powershell]::Create(); $ps.RunspacePool = $script:Pool
+    [void]$ps.AddScript($Trabalho.ToString())
+    foreach ($a in $Argumentos) { [void]$ps.AddArgument($a) }
+    [void]$script:Tarefas.Add(@{ PS = $ps; H = $ps.BeginInvoke(); Fim = $Fim; Chave = $Chave })
+    return $true
+}
+
+function Complete-Tarefas {
+    foreach ($t in @($script:Tarefas)) {
+        if (-not $t.H.IsCompleted) { continue }
+        $script:Tarefas.Remove($t)
+        $res = $null; $erro = ''
+        try { $res = $t.PS.EndInvoke($t.H) } catch { $erro = $_.Exception.InnerException.Message; if (-not $erro) { $erro = $_.Exception.Message } }
+        if (-not $erro -and $t.PS.Streams.Error.Count) { $erro = [string]$t.PS.Streams.Error[0].Exception.Message }
+        $t.PS.Dispose()
+        if ($t.Chave) { $script:S.Ocupado[$t.Chave] = $false }
+        if ($t.Fim) { try { & $t.Fim $res (Format-Erro $erro) } catch { Add-Aviso "Erro interno: $($_.Exception.Message)" 'erro' } }
+    }
+}
+
+function Format-Erro([string]$e) {
+    if (-not $e) { return '' }
+    if ($e -match '(?i)access is denied|acesso negado|logon failure|nome de usu') { return 'Acesso negado: a senha do rede-teste.json nao bate com a do notebook (ou a rede de teste nao foi ligada nele).' }
+    if ($e -match '(?i)TrustedHosts') { return 'Este PC ainda nao confia no notebook: use "Configurar este PC".' }
+    if ($e -match '(?i)cannot connect|nao.*conectar|WinRM cannot complete|unavailable|timed out|tempo limite|network path') { return 'Notebook nao conectado (sem resposta em 192.168.50.2).' }
+    return $e
+}
+
+$script:Remoto = {
+    param($ip, $cred, $codigo, $argsR)
+    $so = New-PSSessionOption -OpenTimeout 8000 -OperationTimeout 300000
+    Invoke-Command -ComputerName $ip -Credential $cred -SessionOption $so -ScriptBlock ([scriptblock]::Create($codigo)) -ArgumentList $argsR -ErrorAction Stop
+}
+
+# Devolve '' se pode falar com o notebook, ou o motivo
+function Test-Pronto {
+    if (-not $script:Cred) { return 'Sem a senha de teste: escolha o rede-teste.json na aba Ajustes.' }
+    if (-not $script:S.Conectado) { return 'Notebook nao conectado: ligue o cabo e espere o indicador ficar verde.' }
+    return ''
+}
+
+function Invoke-Notebook([string]$Chave, [scriptblock]$Codigo, [object[]]$ArgsR = @(), [scriptblock]$Fim) {
+    if (Test-Pronto) { return $false }
+    return (Start-Tarefa -Chave $Chave -Trabalho $script:Remoto -Argumentos @($script:IpNote, $script:Cred, $Codigo.ToString(), $ArgsR) -Fim $Fim)
+}
+
+# ---------------------------------------------------------------------
+# Rotinas periodicas
+# ---------------------------------------------------------------------
+function Update-EstadoPc {
+    $tem = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $script:IpPc)
+    $script:S.Pc = if ($tem.Count) { @{ ok = $true; adaptador = [string]$tem[0].InterfaceAlias } } else { @{ ok = $false; adaptador = '' } }
+}
+
+function Set-Conexao([bool]$ok) {
+    if ($ok -eq $script:S.Conectado) { return }
+    $script:S.Conectado = $ok
+    if ($ok) {
+        Add-Aviso 'Notebook respondeu no cabo.' 'ok'
+        $script:S.Info = $null
+        [void](Invoke-Notebook -Chave 'info' -Codigo $RemInfo -Fim {
+            param($r, $e)
+            if ($e) { Add-Aviso $e 'erro'; return }
+            $i = $r[0]
+            $script:S.Info = @{ nome = [string]$i.Nome; fabricante = [string]$i.Fabricante; modelo = [string]$i.Modelo; serie = [string]$i.Serie }
+            Add-Aviso "Conectado a $($i.Nome) ($($i.Fabricante) $($i.Modelo))." 'ok'
+        })
+        Update-Painel
+    } else {
+        $script:S.Info = $null
+        $script:S.Etapa = @{ Rodando = ''; Agendada = ''; Arquivo = $script:LogArq; Total = 0 }
+        Add-Aviso 'Notebook nao conectado.' 'warn'
+    }
+}
+
+function Update-Painel {
+    $ok = Invoke-Notebook -Chave 'painel' -Codigo $RemPainel -Fim {
+        param($r, $e)
+        if ($e) { Add-Aviso "Verificacao: $e" 'erro'; return }
+        $script:S.Painel = @($r | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object {
+            @{ item = [string]$_.Item; ok = $_.Ok; detalhe = [string]$_.Detalhe } })
+        $script:S.PainelEm = (Get-Date -Format 'HH:mm:ss')
+        Add-Aviso 'Verificacao atualizada.' 'info'
+    }
+    return $ok
+}
+
+function Update-Log {
+    [void](Invoke-Notebook -Chave 'log' -Codigo $RemLog -ArgsR @($script:LogArq, $script:LogTotalRemoto) -Fim {
+        param($r, $e)
+        if ($e) { return }
+        $r = $r[0]
+        $script:S.Etapa = @{ Rodando = [string]$r.EtapaRodando; Agendada = [string]$r.EtapaAgendada; Arquivo = [string]$r.Arquivo; Total = [int]$r.Total }
+        if (-not $r.Arquivo) { return }
+        if ($r.Reinicio) {
+            $script:Log.Clear(); $script:LogBase = 0; $script:LogGeracao++
+            Add-Aviso "Acompanhando o log $($r.Arquivo)" 'info'
+        }
+        $script:LogArq = [string]$r.Arquivo; $script:LogTotalRemoto = [int]$r.Total
+        foreach ($l in @($r.Linhas)) { $script:Log.Add([string]$l) }
+        if ($script:Log.Count -gt 6000) { $n = $script:Log.Count - 5000; $script:Log.RemoveRange(0, $n); $script:LogBase += $n }
+    })
+}
+
+# ---------------------------------------------------------------------
+# Janelas de escolha de arquivo (aparecem na frente da interface)
+# ---------------------------------------------------------------------
+function New-Dono { $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.Opacity = 0; $f.Show(); $f.Activate(); return $f }
+
+function Select-Arquivo([string]$titulo, [string]$filtro, [string]$inicial, [switch]$Varios) {
+    $d = New-Object Windows.Forms.OpenFileDialog
+    $d.Title = $titulo; $d.Filter = $filtro; $d.Multiselect = [bool]$Varios
+    if ($inicial -and (Test-Path $inicial)) { $d.InitialDirectory = $inicial }
+    $dono = New-Dono
+    try { if ($d.ShowDialog($dono) -eq 'OK') { return @($d.FileNames) } else { return @() } } finally { $dono.Close() }
+}
+
+function Select-Pasta([string]$titulo) {
+    $d = New-Object Windows.Forms.FolderBrowserDialog; $d.Description = $titulo
+    $dono = New-Dono
+    try { if ($d.ShowDialog($dono) -eq 'OK') { return $d.SelectedPath } else { return '' } } finally { $dono.Close() }
+}
+
+# ---------------------------------------------------------------------
+# Acoes pedidas pela interface
+# ---------------------------------------------------------------------
+function Send-Itens($itens, [string]$destino) {
+    $alvo = if ($destino -eq 'pendrive') { 'pendrive' } else { 'C:\ConfiguradorLED' }
+    $ok = Start-Tarefa -Chave 'enviar' -Trabalho $TrabEnviar -Argumentos @($script:IpNote, $script:Cred, $RemDestino.ToString(), $alvo, @($itens)) -Fim {
+        param($r, $e)
+        if ($e) { Add-Aviso "Enviar: $e" 'erro' } else { Add-Aviso "Enviar: $($r[-1])" 'ok' }
+    }
+    if ($ok) { return @{ ok = $true; msg = "Enviando $(@($itens).Count) item(ns) para $alvo..." } }
+    return @{ ok = $false; msg = 'Ja existe um envio em andamento.' }
+}
+
+function Invoke-Acao($p) {
+    $acao = [string]$p.acao
+    $precisaNote = 'painel','abrir','enviarKit','enviarArquivos','diag','reiniciar','desligarRede','recarregarLog'
+    if ($acao -in $precisaNote) { $m = Test-Pronto; if ($m) { return @{ ok = $false; msg = $m } } }
+
+    switch ($acao) {
+        'configPc' {
+            $ps1 = @((Join-Path $script:Pasta 'pc-de-testes.ps1'), (Join-Path (Split-Path $script:Pasta) 'pc-de-testes.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $ps1) { return @{ ok = $false; msg = 'Falta o pc-de-testes.ps1 junto do app.' } }
+            [void](Start-Tarefa -Chave 'configPc' -Argumentos @($ps1) -Trabalho {
+                param($ps1)
+                (Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$ps1`"",'-SemPausa') -Verb RunAs -PassThru -Wait).ExitCode
+            } -Fim {
+                param($r, $e)
+                if ($e) { Add-Aviso "Configurar este PC: a permissao de administrador foi recusada." 'erro' }
+                elseif ($r[0] -eq 0) { Add-Aviso 'Este PC configurado: IP 192.168.50.1, WinRM e TrustedHosts.' 'ok' }
+                else { Add-Aviso "Configurar este PC terminou com codigo $($r[0]) (o adaptador de cabo esta plugado?)." 'erro' }
+                Update-EstadoPc
+            })
+            return @{ ok = $true; msg = 'Confirme a janela de administrador do Windows.' }
+        }
+        'escolherSenha' {
+            $f = Select-Arquivo 'Escolha o rede-teste.json' 'rede-teste.json|rede-teste.json|JSON|*.json' (Split-Path $script:S.CredArq)
+            if (-not $f.Count) { return @{ ok = $false; msg = 'Nada escolhido.' } }
+            Set-Credencial $f[0]; Save-Cfg
+            if ($script:S.Cred) { Add-Aviso 'Senha de teste carregada.' 'ok'; return @{ ok = $true; msg = 'Senha de teste carregada.' } }
+            return @{ ok = $false; msg = 'Esse arquivo nao tem o campo SenhaTeste.' }
+        }
+        'escolherKit' {
+            $d = Select-Pasta 'Pasta do kit (a que tem o ConfiguradorPainelLED.ps1, ex.: public\downloads)'
+            if (-not $d) { return @{ ok = $false; msg = 'Nada escolhido.' } }
+            if (-not (Test-Path (Join-Path $d 'ConfiguradorPainelLED.ps1'))) { return @{ ok = $false; msg = 'Essa pasta nao tem o ConfiguradorPainelLED.ps1.' } }
+            $script:S.Kit = $d; Save-Cfg
+            return @{ ok = $true; msg = "Kit: $d" }
+        }
+        'painel' {
+            if (Update-Painel) { return @{ ok = $true; msg = 'Verificando (o AnyDesk pode levar ate 15 s)...' } }
+            return @{ ok = $false; msg = 'A verificacao ja esta rodando.' }
+        }
+        'recarregarLog' {
+            $script:LogArq = ''; $script:LogTotalRemoto = 0
+            return @{ ok = $true; msg = 'Recarregando o log do inicio...' }
+        }
+        'abrir' {
+            $nome = [string]$p.programa
+            $ok = Invoke-Notebook -Chave 'abrir' -Codigo $RemAbrir -ArgsR @($nome) -Fim {
+                param($r, $e) if ($e) { Add-Aviso "Abrir: $e" 'erro' } else { Add-Aviso ([string]$r[-1]) 'ok' } }
+            return @{ ok = [bool]$ok; msg = $(if ($ok) { "Abrindo $nome na tela do notebook..." } else { 'Aguarde a abertura anterior terminar.' }) }
+        }
+        'enviarKit' {
+            # So scripts, .cmd e textos do kit. rede-teste.json e config-local.json NUNCA vao por aqui.
+            if (-not $script:S.Kit) { return @{ ok = $false; msg = 'Escolha a pasta do kit na aba Ajustes.' } }
+            $itens = @()
+            foreach ($f in Get-ChildItem $script:S.Kit -File | Where-Object { $_.Extension -in '.ps1','.cmd','.txt' -or $_.Name -eq 'versao.json' }) { $itens += @{ Local = $f.FullName; Sub = '' } }
+            foreach ($f in Get-ChildItem (Join-Path $script:S.Kit '_sistema') -File -Filter *.ps1 -ErrorAction SilentlyContinue) { $itens += @{ Local = $f.FullName; Sub = '_sistema' } }
+            return (Send-Itens $itens ([string]$p.destino))
+        }
+        'enviarArquivos' {
+            $fs = Select-Arquivo 'Arquivos para enviar (vao para a raiz do destino)' 'Todos|*.*' $script:S.Kit -Varios
+            if (-not $fs.Count) { return @{ ok = $false; msg = 'Nada escolhido.' } }
+            $fs = @($fs | Where-Object { (Split-Path $_ -Leaf) -ne 'rede-teste.json' })
+            if ((-not $p.permitirConfig) -and ($fs | Where-Object { (Split-Path $_ -Leaf) -eq 'config-local.json' })) {
+                return @{ ok = $false; msg = 'O config-local.json tem senhas e nao foi enviado. Envie-o sozinho, de proposito, pelo botao com cadeado.' }
+            }
+            if (-not $fs.Count) { return @{ ok = $false; msg = 'O rede-teste.json nunca e enviado.' } }
+            return (Send-Itens @($fs | ForEach-Object { @{ Local = $_; Sub = '' } }) ([string]$p.destino))
+        }
+        'diag' {
+            $ok = Start-Tarefa -Chave 'diag' -Trabalho $TrabDiag -Argumentos @($script:IpNote, $script:Cred, $script:PastaDiag) -Fim {
+                param($r, $e)
+                if ($e) { Add-Aviso "Diagnostico: $e" 'erro'; return }
+                $pasta = [string]$r[-1]
+                Add-Aviso "Diagnostico salvo em $pasta" 'ok'
+                $res = Join-Path $pasta 'resumo.txt'
+                if (Test-Path $res) { Start-Process notepad.exe -ArgumentList "`"$res`"" } else { Start-Process explorer.exe $pasta }
+            }
+            return @{ ok = [bool]$ok; msg = $(if ($ok) { 'Rodando o diagnostico (pode levar alguns minutos)...' } else { 'O diagnostico ja esta rodando.' }) }
+        }
+        'abrirPastaDiag' {
+            New-Item -ItemType Directory -Path $script:PastaDiag -Force | Out-Null
+            Start-Process explorer.exe $script:PastaDiag
+            return @{ ok = $true; msg = '' }
+        }
+        'reiniciar' {
+            $ok = Invoke-Notebook -Chave 'reiniciar' -Codigo $RemReiniciar -Fim {
+                param($r, $e) if ($e) { Add-Aviso "Reiniciar: $e" 'erro' } else { Add-Aviso 'Notebook reiniciando. O indicador fica vermelho ate ele voltar.' 'ok' } }
+            return @{ ok = [bool]$ok; msg = 'Pedindo o reinicio...' }
+        }
+        'desligarRede' {
+            $ok = Invoke-Notebook -Chave 'desligarRede' -Codigo $RemDesligarRede -Fim {
+                param($r, $e) if ($e) { Add-Aviso "Desligar rede de teste: $e" 'erro' } else { Add-Aviso 'Rede de teste sendo desligada no notebook. A conexao vai cair.' 'ok' } }
+            return @{ ok = [bool]$ok; msg = 'Desligando a rede de teste...' }
+        }
+        default { return @{ ok = $false; msg = "Acao desconhecida: $acao" } }
+    }
+}
+
+# ---------------------------------------------------------------------
+# Servidor local
+# ---------------------------------------------------------------------
+$script:Token = -join ((1..32) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
+$script:Listener = $null
+foreach ($tent in 1..20) {
+    $porta = Get-Random -Minimum 47000 -Maximum 48999
+    $l = New-Object Net.HttpListener
+    $l.Prefixes.Add("http://127.0.0.1:$porta/")
+    try { $l.Start(); $script:Listener = $l; $script:Porta = $porta; break } catch { $l.Close() }
+}
+if (-not $script:Listener) { [Windows.Forms.MessageBox]::Show('Nao consegui abrir o servidor local do Armagedon.', 'Armagedon') | Out-Null; exit 1 }
+
+$script:Tipos = @{ '.html' = 'text/html; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.js' = 'application/javascript; charset=utf-8'
+                   '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.otf' = 'font/otf'; '.ico' = 'image/x-icon'; '.json' = 'application/json' }
+
+function Send-Resposta($ctx, [int]$codigo, [byte[]]$corpo, [string]$tipo) {
+    try {
+        $ctx.Response.StatusCode = $codigo
+        $ctx.Response.ContentType = $tipo
+        $ctx.Response.Headers['Cache-Control'] = 'no-store'
+        $ctx.Response.ContentLength64 = $corpo.Length
+        $ctx.Response.OutputStream.Write($corpo, 0, $corpo.Length)
+    } catch { } finally { try { $ctx.Response.Close() } catch { } }
+}
+
+function Send-Json($ctx, $obj, [int]$codigo = 200) {
+    Send-Resposta $ctx $codigo ([Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))) 'application/json; charset=utf-8'
+}
+
+function Get-Estado($q) {
+    $num = { param($v) $n = 0; [void][int]::TryParse([string]$v, [ref]$n); $n }
+    $desdeLog = & $num $q['log']; $ger = & $num $q['ger']; $desdeAviso = & $num $q['aviso']
+    if ($ger -ne $script:LogGeracao) { $desdeLog = 0 }
+    $ini = [Math]::Max(0, $desdeLog - $script:LogBase)
+    $novas = if ($ini -lt $script:Log.Count) { $script:Log.GetRange($ini, $script:Log.Count - $ini).ToArray() } else { @() }
+    @{
+        versao = $script:Versao
+        conectado = $script:S.Conectado; info = $script:S.Info; pc = $script:S.Pc
+        cred = $script:S.Cred; credArq = $script:S.CredArq; kit = $script:S.Kit; pastaDiag = $script:PastaDiag
+        etapa = $script:S.Etapa
+        painel = @($script:S.Painel); painelEm = $script:S.PainelEm
+        ocupado = @($script:S.Ocupado.Keys | Where-Object { $script:S.Ocupado[$_] })
+        log = @{ ger = $script:LogGeracao; fim = $script:LogBase + $script:Log.Count; linhas = @($novas) }
+        avisos = @($script:Avisos | Where-Object { $_.id -gt $desdeAviso })
+    }
+}
+
+$script:UltimoPedido = $null
+function Invoke-Pedido($ctx) {
+    $req = $ctx.Request
+    $caminho = $req.Url.AbsolutePath
+    if ($caminho -like '/api/*') {
+        # Codigo aleatorio: nenhuma pagina da internet consegue mandar comandos
+        if ($req.Headers['X-Armagedon'] -ne $script:Token) { Send-Json $ctx @{ ok = $false; msg = 'negado' } 403; return }
+        $script:UltimoPedido = Get-Date
+        switch ($caminho) {
+            '/api/estado' { Send-Json $ctx (Get-Estado $req.QueryString); return }
+            '/api/acao' {
+                $sr = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8); $corpo = $sr.ReadToEnd(); $sr.Close()
+                $p = try { $corpo | ConvertFrom-Json } catch { $null }
+                if (-not $p) { Send-Json $ctx @{ ok = $false; msg = 'pedido invalido' } 400; return }
+                $r = try { Invoke-Acao $p } catch { @{ ok = $false; msg = $_.Exception.Message } }
+                if ($r.msg) { Add-Aviso $r.msg $(if ($r.ok) { 'info' } else { 'warn' }) }
+                Send-Json $ctx $r; return
+            }
+            '/api/sair' { Send-Json $ctx @{ ok = $true }; $script:Rodando = $false; return }
+        }
+        Send-Json $ctx @{ ok = $false; msg = 'nao existe' } 404; return
+    }
+    if ($caminho -eq '/') { $caminho = '/index.html' }
+    $rel = [Uri]::UnescapeDataString($caminho.TrimStart('/')) -replace '/', '\'
+    $arq = [IO.Path]::GetFullPath((Join-Path $script:PastaUi $rel))
+    if (-not $arq.StartsWith($script:PastaUi, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $arq -PathType Leaf)) {
+        Send-Resposta $ctx 404 ([Text.Encoding]::UTF8.GetBytes('nao encontrado')) 'text/plain'; return
+    }
+    $tipo = $script:Tipos[[IO.Path]::GetExtension($arq).ToLower()]; if (-not $tipo) { $tipo = 'application/octet-stream' }
+    Send-Resposta $ctx 200 ([IO.File]::ReadAllBytes($arq)) $tipo
+}
+
+# ---------------------------------------------------------------------
+# Janela
+# ---------------------------------------------------------------------
+$url = "http://127.0.0.1:$($script:Porta)/#$($script:Token)"
+function Open-Janela {
+    $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($edge) {
+        $perfil = Join-Path $script:PastaCfg 'janela'
+        Start-Process $edge -ArgumentList @("--app=$url", "--user-data-dir=`"$perfil`"", '--window-size=1440,900', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate')
+    } else { Start-Process $url }
+}
+
+# ---------------------------------------------------------------------
+# Laco principal
+# ---------------------------------------------------------------------
+Initialize-Cfg
+Update-EstadoPc
+Add-Aviso "Armagedon $($script:Versao) iniciado." 'info'
+if (-not $script:S.Pc.ok) { Add-Aviso 'Este PC ainda nao tem o IP 192.168.50.1: use "Configurar este PC".' 'warn' }
+if (-not $script:S.Cred) { Add-Aviso 'Sem a senha de teste: escolha o rede-teste.json na aba Ajustes.' 'erro' }
+if (-not $SemJanela) { Open-Janela } else { Write-Host "Armagedon em $url" }
+
+$script:Rodando = $true
+$inicio = Get-Date
+$relPorta = [Diagnostics.Stopwatch]::StartNew(); $relPc = [Diagnostics.Stopwatch]::StartNew()
+$espera = $script:Listener.GetContextAsync()
+while ($script:Rodando) {
+    if ($espera.Wait(150)) {
+        $ctx = $espera.Result
+        try { Invoke-Pedido $ctx } catch { try { Send-Json $ctx @{ ok = $false; msg = "erro interno: $($_.Exception.Message)" } 500 } catch { } }
+        $espera = $script:Listener.GetContextAsync()
+    }
+    Complete-Tarefas
+    if ($relPorta.Elapsed.TotalSeconds -ge 3) {
+        $relPorta.Restart()
+        [void](Start-Tarefa -Chave 'porta' -Trabalho $TrabTestaPorta -Argumentos @($script:IpNote) -Fim { param($r, $e) Set-Conexao ([bool]($r | Select-Object -Last 1)) })
+        if ($script:S.Conectado) { Update-Log }
+    }
+    if ($relPc.Elapsed.TotalSeconds -ge 15) { $relPc.Restart(); Update-EstadoPc }
+    # A janela pergunta o estado a cada ~1 s. Sem perguntas = janela fechada.
+    if (-not $SemJanela) {
+        if ($script:UltimoPedido) { if (((Get-Date) - $script:UltimoPedido).TotalSeconds -gt 20) { $script:Rodando = $false } }
+        elseif (((Get-Date) - $inicio).TotalSeconds -gt 90) { $script:Rodando = $false }
+    }
+}
+try { $script:Listener.Stop(); $script:Listener.Close() } catch { }
+try { $script:Pool.Close() } catch { }

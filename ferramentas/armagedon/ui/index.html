@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Armagedon · Global LED</title>
+<link rel="icon" href="assets/icone.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- Fundo: faixas de luz da marca -->
+<svg class="fundo" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="feixe" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#F75105" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#F75105" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#FFB27A" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".85" cy=".1" r=".7">
+      <stop offset="0" stop-color="#F75105" stop-opacity=".22"/><stop offset="1" stop-color="#F75105" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grade" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#A9AFAF" stroke-opacity=".05"/></pattern>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#grade)"/>
+  <rect width="1600" height="1000" fill="url(#halo)"/>
+  <g class="feixes" fill="none" stroke="url(#feixe)" stroke-linecap="round">
+    <path d="M-100 980 C 500 900, 900 600, 1700 120" stroke-width="3"/>
+    <path d="M-100 1010 C 560 930, 980 640, 1700 190" stroke-width="1.5"/>
+    <path d="M-100 1040 C 620 960, 1060 690, 1700 270" stroke-width="6" opacity=".35"/>
+    <path d="M-100 1070 C 700 990, 1120 740, 1700 360" stroke-width="1"/>
+  </g>
+</svg>
+
+<!-- Abertura -->
+<div id="abertura">
+  <img src="assets/simbolo.svg" class="ab-simbolo" alt="">
+  <img src="assets/armagedon.png" class="ab-nome" alt="Armagedon">
+  <div class="ab-sub">CENTRAL DE TESTES · GLOBAL LED</div>
+  <div class="ab-barra"><i></i></div>
+</div>
+
+<div id="app">
+  <!-- Barra lateral -->
+  <aside class="lateral">
+    <div class="marca">
+      <img src="assets/simbolo.svg" class="marca-simbolo" alt="">
+      <img src="assets/armagedon.png" class="marca-nome" alt="Armagedon">
+    </div>
+    <nav id="nav">
+      <span class="nav-indicador"></span>
+      <button data-aba="central" class="ativo"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Central</span></button>
+      <button data-aba="instalacao"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h7"/></svg><span>Instalação ao vivo</span><b id="badge-log" class="badge"></b></button>
+      <button data-aba="verificacao"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></svg><span>Verificação</span><b id="badge-ver" class="badge"></b></button>
+      <button data-aba="acoes"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Ações</span></button>
+      <button data-aba="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>Ajustes</span><b id="badge-aj" class="badge alerta"></b></button>
+    </nav>
+    <div class="lateral-pe">
+      <img src="assets/logo-horizontal.svg" alt="Global LED Experience">
+      <span id="versao">v1.0.0</span>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topo">
+      <div>
+        <h1 id="titulo">Central</h1>
+        <p id="subtitulo">Visão geral do notebook ligado pelo cabo</p>
+      </div>
+      <div id="pilula" class="pilula off"><i></i><span>Procurando o notebook…</span></div>
+    </header>
+
+    <div id="paginas">
+
+      <!-- CENTRAL -->
+      <section class="pagina ativa" data-pagina="central">
+        <div class="grade-central">
+          <div class="card heroi" id="heroi">
+            <div class="radar"><span></span><span></span><span></span>
+              <svg viewBox="0 0 64 64" class="radar-note"><rect x="12" y="14" width="40" height="26" rx="3"/><path d="M6 46h52l-4 5H10z"/></svg>
+            </div>
+            <div class="heroi-txt">
+              <div class="rotulo">NOTEBOOK · 192.168.50.2</div>
+              <h2 id="h-nome">Não conectado</h2>
+              <p id="h-desc">Ligue o cabo e rode o TESTE-REDE no notebook. O Armagedon procura a cada 3 segundos.</p>
+              <div class="fichas">
+                <div><small>Fabricante</small><b id="h-fab">—</b></div>
+                <div><small>Modelo</small><b id="h-mod">—</b></div>
+                <div><small>Série</small><b id="h-ser">—</b></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-cab"><h3>Etapa do modo automático</h3><span id="etapa-tag" class="tag">—</span></div>
+            <div class="linha-tempo" id="lt-central"></div>
+            <p class="nota" id="etapa-nota">Sem informação ainda.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-cab"><h3>Saúde</h3><span class="tag" id="saude-hora">—</span></div>
+            <div class="saude">
+              <svg viewBox="0 0 120 120" class="anel"><circle cx="60" cy="60" r="50" class="anel-fundo"/><circle cx="60" cy="60" r="50" class="anel-valor" id="anel"/></svg>
+              <div class="saude-num"><b id="saude-pct">—</b><small>itens OK</small></div>
+              <ul class="saude-lista">
+                <li><i class="ok"></i><span id="s-ok">0</span> OK</li>
+                <li><i class="erro"></i><span id="s-erro">0</span> com falha</li>
+                <li><i class="info"></i><span id="s-info">0</span> informativos</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-cab"><h3>Este PC</h3><span class="tag" id="pc-tag">—</span></div>
+            <p class="nota" id="pc-desc">—</p>
+            <div class="botoes"><button class="btn" data-acao="configPc">Configurar este PC</button></div>
+          </div>
+
+          <div class="card largo">
+            <div class="card-cab"><h3>Atividade</h3><button class="btn-texto" id="limpar-atividade">Limpar</button></div>
+            <ul class="atividade" id="atividade"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- INSTALACAO -->
+      <section class="pagina" data-pagina="instalacao">
+        <div class="card faixa">
+          <div class="linha-tempo grande" id="lt-inst"></div>
+        </div>
+        <div class="terminal card">
+          <div class="term-barra">
+            <div class="filtros" id="filtros">
+              <button data-f="tudo" class="ativo">Tudo</button>
+              <button data-f="ok">OK <b id="c-ok">0</b></button>
+              <button data-f="warn">Avisos <b id="c-warn">0</b></button>
+              <button data-f="erro">Erros <b id="c-erro">0</b></button>
+            </div>
+            <input id="busca" placeholder="Buscar no log…">
+            <span class="term-arq" id="log-arq">—</span>
+            <label class="chave"><input type="checkbox" id="auto-rolar" checked><i></i>Seguir</label>
+            <button class="btn-texto" data-acao="recarregarLog">Recarregar</button>
+          </div>
+          <div class="term-corpo" id="log"><div class="vazio">O log aparece aqui assim que o notebook conectar.</div></div>
+        </div>
+      </section>
+
+      <!-- VERIFICACAO -->
+      <section class="pagina" data-pagina="verificacao">
+        <div class="barra-acoes">
+          <p class="nota" id="ver-hora">Ainda não verificado.</p>
+          <button class="btn primario" data-acao="painel" id="btn-verificar"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg>Verificar agora</button>
+        </div>
+        <h4 class="secao">Sistema</h4>
+        <div class="grade-ver" id="ver-sistema"></div>
+        <h4 class="secao">Programas instalados</h4>
+        <div class="grade-ver" id="ver-programas"></div>
+      </section>
+
+      <!-- ACOES -->
+      <section class="pagina" data-pagina="acoes">
+        <div class="grade-acoes">
+          <div class="card">
+            <div class="card-cab"><h3>Abrir na tela do notebook</h3></div>
+            <p class="nota">Abre na conta Global, na tela de quem está logado.</p>
+            <div class="chips" id="programas">
+              <button class="chip ativo">LedVision</button><button class="chip">LED Tool</button><button class="chip">AnyDesk</button>
+              <button class="chip">NovaLCT</button><button class="chip">LEDBatchController</button>
+              <button class="chip">Explorador de arquivos</button><button class="chip">Pasta de logs</button>
+            </div>
+            <div class="botoes"><button class="btn primario" id="btn-abrir">Abrir programa</button></div>
+          </div>
+
+          <div class="card">
+            <div class="card-cab"><h3>Enviar arquivos</h3></div>
+            <div class="segmento" id="destino">
+              <button data-d="c" class="ativo">C:\ConfiguradorLED</button><button data-d="pendrive">Pendrive do notebook</button>
+            </div>
+            <p class="nota">“Scripts do kit” manda os .ps1, .cmd e textos atualizados. O rede-teste.json nunca é enviado.</p>
+            <div class="botoes">
+              <button class="btn primario" id="btn-kit">Enviar scripts do kit</button>
+              <button class="btn" id="btn-arquivos">Escolher arquivos…</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-cab"><h3>Diagnóstico</h3></div>
+            <p class="nota">Roda o diagnóstico no notebook, traz a pasta para este PC e abre o resumo.</p>
+            <div class="botoes">
+              <button class="btn primario" data-acao="diag" id="btn-diag">Rodar e trazer</button>
+              <button class="btn" data-acao="abrirPastaDiag">Abrir pasta</button>
+            </div>
+          </div>
+
+          <div class="card perigo">
+            <div class="card-cab"><h3>Energia e rede</h3></div>
+            <p class="nota">Ações que derrubam a conexão. Pedem confirmação.</p>
+            <div class="botoes">
+              <button class="btn" id="btn-reiniciar">Reiniciar o notebook</button>
+              <button class="btn vermelho" id="btn-rede">Desligar a rede de teste</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AJUSTES -->
+      <section class="pagina" data-pagina="ajustes">
+        <div class="grade-acoes">
+          <div class="card">
+            <div class="card-cab"><h3>Este PC</h3><span class="tag" id="aj-pc-tag">—</span></div>
+            <p class="nota">Coloca 192.168.50.1 no adaptador de cabo, liga o WinRM e passa a confiar no notebook. Use de novo se o adaptador USB trocar de porta.</p>
+            <div class="botoes"><button class="btn primario" data-acao="configPc">Configurar este PC</button></div>
+          </div>
+          <div class="card">
+            <div class="card-cab"><h3>Senha de teste</h3><span class="tag" id="aj-cred-tag">—</span></div>
+            <p class="nota">Lida do campo SenhaTeste do rede-teste.json. A senha nunca aparece aqui nem vai para log.</p>
+            <code class="caminho" id="aj-cred">—</code>
+            <div class="botoes"><button class="btn" data-acao="escolherSenha">Escolher rede-teste.json…</button></div>
+          </div>
+          <div class="card">
+            <div class="card-cab"><h3>Pasta do kit</h3><span class="tag" id="aj-kit-tag">—</span></div>
+            <p class="nota">De onde saem os scripts enviados ao notebook (a pasta com o ConfiguradorPainelLED.ps1).</p>
+            <code class="caminho" id="aj-kit">—</code>
+            <div class="botoes"><button class="btn" data-acao="escolherKit">Escolher pasta…</button></div>
+          </div>
+          <div class="card sobre">
+            <img src="assets/armagedon.png" alt="Armagedon" class="sobre-nome">
+            <p class="nota">Central de testes dos notebooks de painéis de LED. Feito para a Global LED Experience.</p>
+            <img src="assets/logo-horizontal.svg" alt="Global LED Experience" class="sobre-logo">
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div id="toasts"></div>
+
+<div id="modal" class="modal">
+  <div class="modal-caixa">
+    <h3 id="modal-titulo"></h3>
+    <p id="modal-texto"></p>
+    <div class="botoes"><button class="btn" id="modal-nao">Cancelar</button><button class="btn vermelho" id="modal-sim">Confirmar</button></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

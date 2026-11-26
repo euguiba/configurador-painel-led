@@ -40,3 +40,7 @@ instaladores-locais/
 # Senhas do modo automatico (AnyDesk e Wi-Fi): so no pendrive, nunca no GitHub nem no site
 config-local.json
 rede-teste.json
+
+# Armagedon: fontes da marca (licenca) e o pacote gerado nao vao para o GitHub publico
+ferramentas/armagedon/ui/assets/*.otf
+public/downloads/Armagedon.zip
