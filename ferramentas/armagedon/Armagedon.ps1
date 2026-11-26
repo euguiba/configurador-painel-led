@@ -104,9 +104,11 @@ function Initialize-Cfg {
 $script:Pool = [runspacefactory]::CreateRunspacePool(1, 6); $script:Pool.Open()
 $script:Tarefas = New-Object Collections.ArrayList
 
-function Start-Tarefa([string]$Chave, [scriptblock]$Trabalho, [object[]]$Argumentos = @(), [scriptblock]$Fim) {
+function Start-Tarefa([string]$Chave, [scriptblock]$Trabalho, [object[]]$Argumentos = @(), [scriptblock]$Fim, [switch]$Sta) {
     if ($Chave) { if ($script:S.Ocupado[$Chave]) { return $false }; $script:S.Ocupado[$Chave] = $true }
-    $ps = [powershell]::Create(); $ps.RunspacePool = $script:Pool
+    $ps = [powershell]::Create()
+    if ($Sta) { $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open(); $ps.Runspace = $rs }
+    else { $ps.RunspacePool = $script:Pool }
     [void]$ps.AddScript($Trabalho.ToString())
     foreach ($a in $Argumentos) { [void]$ps.AddArgument($a) }
     [void]$script:Tarefas.Add(@{ PS = $ps; H = $ps.BeginInvoke(); Fim = $Fim; Chave = $Chave })
@@ -120,7 +122,8 @@ function Complete-Tarefas {
         $res = $null; $erro = ''
         try { $res = $t.PS.EndInvoke($t.H) } catch { $erro = $_.Exception.InnerException.Message; if (-not $erro) { $erro = $_.Exception.Message } }
         if (-not $erro -and $t.PS.Streams.Error.Count) { $erro = [string]$t.PS.Streams.Error[0].Exception.Message }
-        $t.PS.Dispose()
+        $rsProprio = if (-not $t.PS.RunspacePool) { $t.PS.Runspace } else { $null }
+        $t.PS.Dispose(); if ($rsProprio) { $rsProprio.Dispose() }
         if ($t.Chave) { $script:S.Ocupado[$t.Chave] = $false }
         if ($t.Fim) { try { & $t.Fim $res (Format-Erro $erro) } catch { Add-Aviso "Erro interno: $($_.Exception.Message)" 'erro' } }
     }
@@ -211,24 +214,35 @@ function Update-Log {
 }
 
 # ---------------------------------------------------------------------
-# Janelas de escolha de arquivo (aparecem na frente da interface)
-# ---------------------------------------------------------------------
-function New-Dono { $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.Opacity = 0; $f.Show(); $f.Activate(); return $f }
-
-function Select-Arquivo([string]$titulo, [string]$filtro, [string]$inicial, [switch]$Varios) {
+# Janelas de escolha de arquivo. Rodam a parte (o app continua respondendo)
+# e sao forcadas para a frente: o Windows nao deixa um programa em segundo
+# plano abrir janela por cima, por isso o truque da tecla Alt.
+$script:TrabEscolher = {
+    param($titulo, $filtro, $inicial, $varios)
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -ErrorAction SilentlyContinue -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public class ArmFrente {
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  public static void Trazer(IntPtr h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); }
+}
+"@
+    $dono = New-Object Windows.Forms.Form
+    $dono.TopMost = $true; $dono.ShowInTaskbar = $false; $dono.FormBorderStyle = 'None'
+    $dono.StartPosition = 'CenterScreen'; $dono.Size = New-Object Drawing.Size 1, 1; $dono.Opacity = 0
+    $dono.Show(); [ArmFrente]::Trazer($dono.Handle); $dono.Activate()
     $d = New-Object Windows.Forms.OpenFileDialog
-    $d.Title = $titulo; $d.Filter = $filtro; $d.Multiselect = [bool]$Varios
-    if ($inicial -and (Test-Path $inicial)) { $d.InitialDirectory = $inicial }
-    $dono = New-Dono
-    try { if ($d.ShowDialog($dono) -eq 'OK') { return @($d.FileNames) } else { return @() } } finally { $dono.Close() }
+    $d.Title = $titulo; $d.Filter = $filtro; $d.Multiselect = [bool]$varios
+    if ($inicial -and (Test-Path -LiteralPath $inicial)) { $d.InitialDirectory = $inicial }
+    try { if ($d.ShowDialog($dono) -eq 'OK') { $d.FileNames } } finally { $dono.Close(); $dono.Dispose() }
 }
 
-function Select-Pasta([string]$titulo) {
-    $d = New-Object Windows.Forms.FolderBrowserDialog; $d.Description = $titulo
-    $dono = New-Dono
-    try { if ($d.ShowDialog($dono) -eq 'OK') { return $d.SelectedPath } else { return '' } } finally { $dono.Close() }
+function Start-Escolha([string]$titulo, [string]$filtro, [string]$inicial, [switch]$Varios, [scriptblock]$Fim) {
+    $ok = Start-Tarefa -Chave 'escolher' -Sta -Trabalho $script:TrabEscolher -Argumentos @($titulo, $filtro, $inicial, [bool]$Varios) -Fim $Fim
+    if ($ok) { return @{ ok = $true; msg = 'Janela de escolha aberta (se nao aparecer, olhe na barra de tarefas).' } }
+    return @{ ok = $false; msg = 'Ja existe uma janela de escolha aberta: termine ou feche ela primeiro.' }
 }
-
 # ---------------------------------------------------------------------
 # Acoes pedidas pela interface
 # ---------------------------------------------------------------------
@@ -264,20 +278,25 @@ function Invoke-Acao($p) {
             return @{ ok = $true; msg = 'Confirme a janela de administrador do Windows.' }
         }
         'escolherSenha' {
-            $f = Select-Arquivo 'Escolha o rede-teste.json' 'rede-teste.json|rede-teste.json|JSON|*.json' (Split-Path $script:S.CredArq)
-            if (-not $f.Count) { return @{ ok = $false; msg = 'Nada escolhido.' } }
-            Set-Credencial $f[0]; Save-Cfg
-            if ($script:S.Cred) { Add-Aviso 'Senha de teste carregada.' 'ok'; return @{ ok = $true; msg = 'Senha de teste carregada.' } }
-            return @{ ok = $false; msg = 'Esse arquivo nao tem o campo SenhaTeste.' }
+            return (Start-Escolha 'Escolha o rede-teste.json' 'rede-teste.json|rede-teste.json|JSON|*.json' $(if ($script:S.CredArq) { Split-Path $script:S.CredArq } else { '' }) -Fim {
+                param($r, $e)
+                $arq = @($r) | Where-Object { $_ } | Select-Object -First 1
+                if ($e) { Add-Aviso "Escolher arquivo: $e" 'erro'; return }
+                if (-not $arq) { Add-Aviso 'Nenhum arquivo escolhido.' 'info'; return }
+                Set-Credencial ([string]$arq); Save-Cfg
+                if ($script:S.Cred) { Add-Aviso 'Senha de teste carregada.' 'ok' } else { Add-Aviso 'Esse arquivo nao tem o campo SenhaTeste.' 'erro' }
+            })
         }
         'escolherKit' {
-            $d = Select-Pasta 'Pasta do kit (a que tem o ConfiguradorPainelLED.ps1, ex.: public\downloads)'
-            if (-not $d) { return @{ ok = $false; msg = 'Nada escolhido.' } }
-            if (-not (Test-Path (Join-Path $d 'ConfiguradorPainelLED.ps1'))) { return @{ ok = $false; msg = 'Essa pasta nao tem o ConfiguradorPainelLED.ps1.' } }
-            $script:S.Kit = $d; Save-Cfg
-            return @{ ok = $true; msg = "Kit: $d" }
-        }
-        'painel' {
+            return (Start-Escolha 'Pasta do kit: escolha o ConfiguradorPainelLED.ps1 dentro dela' 'ConfiguradorPainelLED.ps1|ConfiguradorPainelLED.ps1' $script:S.Kit -Fim {
+                param($r, $e)
+                $arq = @($r) | Where-Object { $_ } | Select-Object -First 1
+                if ($e) { Add-Aviso "Escolher pasta do kit: $e" 'erro'; return }
+                if (-not $arq) { Add-Aviso 'Nenhuma pasta escolhida.' 'info'; return }
+                $script:S.Kit = Split-Path ([string]$arq); Save-Cfg
+                Add-Aviso "Pasta do kit: $($script:S.Kit)" 'ok'
+            })
+        }        'painel' {
             if (Update-Painel) { return @{ ok = $true; msg = 'Verificando (o AnyDesk pode levar ate 15 s)...' } }
             return @{ ok = $false; msg = 'A verificacao ja esta rodando.' }
         }
@@ -300,16 +319,20 @@ function Invoke-Acao($p) {
             return (Send-Itens $itens ([string]$p.destino))
         }
         'enviarArquivos' {
-            $fs = Select-Arquivo 'Arquivos para enviar (vao para a raiz do destino)' 'Todos|*.*' $script:S.Kit -Varios
-            if (-not $fs.Count) { return @{ ok = $false; msg = 'Nada escolhido.' } }
-            $fs = @($fs | Where-Object { (Split-Path $_ -Leaf) -ne 'rede-teste.json' })
-            if ((-not $p.permitirConfig) -and ($fs | Where-Object { (Split-Path $_ -Leaf) -eq 'config-local.json' })) {
-                return @{ ok = $false; msg = 'O config-local.json tem senhas e nao foi enviado. Envie-o sozinho, de proposito, pelo botao com cadeado.' }
-            }
-            if (-not $fs.Count) { return @{ ok = $false; msg = 'O rede-teste.json nunca e enviado.' } }
-            return (Send-Itens @($fs | ForEach-Object { @{ Local = $_; Sub = '' } }) ([string]$p.destino))
-        }
-        'diag' {
+            $destino = [string]$p.destino
+            $script:DestinoEscolha = $destino
+            return (Start-Escolha 'Arquivos para enviar (vao para a raiz do destino)' 'Todos|*.*' $script:S.Kit -Varios -Fim {
+                param($r, $e)
+                if ($e) { Add-Aviso "Escolher arquivos: $e" 'erro'; return }
+                $fs = @(@($r) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+                if (-not $fs.Count) { Add-Aviso 'Nenhum arquivo escolhido.' 'info'; return }
+                $fs = @($fs | Where-Object { (Split-Path $_ -Leaf) -notin 'rede-teste.json','config-local.json' })
+                if (-not $fs.Count) { Add-Aviso 'rede-teste.json e config-local.json tem senhas e nunca sao enviados por aqui.' 'warn'; return }
+                $m = Test-Pronto; if ($m) { Add-Aviso $m 'warn'; return }
+                $res = Send-Itens @($fs | ForEach-Object { @{ Local = $_; Sub = '' } }) $script:DestinoEscolha
+                Add-Aviso $res.msg $(if ($res.ok) { 'info' } else { 'warn' })
+            })
+        }        'diag' {
             $ok = Start-Tarefa -Chave 'diag' -Trabalho $TrabDiag -Argumentos @($script:IpNote, $script:Cred, $script:PastaDiag) -Fim {
                 param($r, $e)
                 if ($e) { Add-Aviso "Diagnostico: $e" 'erro'; return }
