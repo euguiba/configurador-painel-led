@@ -43,6 +43,8 @@ if not exist "%local%\ConfiguradorPainelLED.ps1" (
     exit /b 1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%local%' -Recurse -File | Unblock-File" >nul 2>&1
+:: Daqui em diante tudo roda do disco C: (tirar o pendrive nao pode atrapalhar)
+cd /d "%local%"
 
 echo  Preparando o modo automatico (Wi-Fi e proximas etapas)...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%local%\ConfiguradorPainelLED.ps1" -Automatico -Etapa Preparar

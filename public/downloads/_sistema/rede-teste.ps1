@@ -3,12 +3,12 @@
 #  Liga o acesso remoto do notebook pelo CABO (adaptador USB-rede), para o
 #  PC de testes (192.168.50.1) acompanhar e mexer na instalacao.
 #    Ligar:    rede-teste.ps1
-#    Desligar: rede-teste.ps1 -Desligar   (tira senha, IP fixo e acesso)
+#    Desligar: rede-teste.ps1 -Desligar   (tira senha e acesso remoto)
 #  A senha temporaria vem de rede-teste.json (raiz do pendrive, nunca no Git).
 # =====================================================================
 param([switch]$Desligar)
 $ErrorActionPreference = 'Continue'
-$IpNote = '192.168.50.2'; $IpPc = '192.168.50.1'
+$IpPc = '192.168.50.1'
 $raiz = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 function T([string]$s, [string]$c = 'Gray') { Write-Host $s -ForegroundColor $c }
@@ -52,11 +52,16 @@ $senha = (Get-Content $cfgArq -Raw | ConvertFrom-Json).SenhaTeste
 if (-not $cabo) { T 'Nenhum adaptador de CABO encontrado. Plugue o adaptador USB-rede e rode de novo.' Red; exit 1 }
 
 T "Adaptador: $($cabo.InterfaceDescription) ($($cabo.Status))"
-Remove-NetIPAddress -InterfaceIndex $cabo.ifIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
-New-NetIPAddress -InterfaceIndex $cabo.ifIndex -IPAddress $IpNote -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
-Start-Sleep -Seconds 3
-Set-NetConnectionProfile -InterfaceIndex $cabo.ifIndex -NetworkCategory Private -ErrorAction SilentlyContinue
-
+# Versao antiga: tira o IP fixo 192.168.50.2 e a tarefa que vigiava o IP
+Unregister-ScheduledTask -TaskName $TarefaIp -Confirm:$false -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*rede-teste-ip.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Remove-Item $VigiaIp -Force -ErrorAction SilentlyContinue
+Get-NetIPAddress -IPAddress '192.168.50.2' -ErrorAction SilentlyContinue | Where-Object PrefixOrigin -eq 'Manual' | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+# Todo adaptador de cabo pede IP automatico (padrao do Windows): o Armagedon responde
+Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.MediaType -eq '802.3' } |
+    ForEach-Object { Set-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction SilentlyContinue }
+& ipconfig.exe /renew *>$null
 # Senha temporaria na conta Global (o Windows nao aceita acesso remoto sem
 # senha) mantendo o logon automatico
 & net.exe user Global $senha | Out-Null
@@ -73,41 +78,15 @@ Get-NetFirewallRule -Group 'GlobalLED Teste' -ErrorAction SilentlyContinue | Rem
 New-NetFirewallRule -DisplayName 'GlobalLED Teste - WinRM' -Group 'GlobalLED Teste' -Direction Inbound -Protocol TCP -LocalPort 5985 -RemoteAddress $IpPc -Action Allow | Out-Null
 New-NetFirewallRule -DisplayName 'GlobalLED Teste - Ping' -Group 'GlobalLED Teste' -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -RemoteAddress $IpPc -Action Allow | Out-Null
 
-# Vigia do IP: quando o adaptador USB muda de porta o Windows cria OUTRO
-# adaptador, sem o IP de teste. Esta tarefa (so no notebook de teste) confere
-# o cabo a cada 15 s e coloca o 192.168.50.2 no adaptador que estiver ligado.
-New-Item -ItemType Directory -Path (Split-Path $VigiaIp) -Force | Out-Null
-@'
-$ip = '192.168.50.2'
-while ($true) {
-    try {
-        $cabos = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
-            $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' -and $_.InterfaceDescription -notmatch '(?i)wi-?fi|wireless|802\.11' })
-        foreach ($c in $cabos) {
-            $tem = Get-NetIPAddress -InterfaceIndex $c.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $ip }
-            if (-not $tem) {
-                # tira o IP de qualquer outro adaptador e poe neste
-                Get-NetIPAddress -IPAddress $ip -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-                Set-NetIPInterface -InterfaceIndex $c.ifIndex -Dhcp Disabled -ErrorAction SilentlyContinue
-                Remove-NetIPAddress -InterfaceIndex $c.ifIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
-                New-NetIPAddress -InterfaceIndex $c.ifIndex -IPAddress $ip -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
-                Start-Sleep -Seconds 3
-                Set-NetConnectionProfile -InterfaceIndex $c.ifIndex -NetworkCategory Private -ErrorAction SilentlyContinue
-            }
-            break   # so um adaptador de cabo recebe o IP
-        }
-    } catch { }
-    Start-Sleep -Seconds 15
+# Espera o IP do Armagedon (ate 30 s). Sem o Armagedon aberto no PC, o
+# notebook fica sem IP da rede do cabo, mas tudo o mais segue normal.
+$meu = $null
+for ($i = 0; $i -lt 15 -and -not $meu; $i++) {
+    $meu = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like '192.168.50.*' } | Select-Object -First 1
+    if (-not $meu) { Start-Sleep -Seconds 2 }
 }
-'@ | Set-Content -Path $VigiaIp -Encoding UTF8
-$acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$VigiaIp`""
-$pri  = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-$conf = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $TarefaIp -Action $acao -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $pri -Settings $conf -Force | Out-Null
-Start-ScheduledTask -TaskName $TarefaIp -ErrorAction SilentlyContinue
-T 'Vigia do IP ligado: se o adaptador mudar de porta, o IP volta sozinho em ate 15 s.'
-
+if ($meu) { Set-NetConnectionProfile -InterfaceIndex $meu.InterfaceIndex -NetworkCategory Private -ErrorAction SilentlyContinue }
 $ok = Test-Connection $IpPc -Count 2 -Quiet
 T ''
-T "Notebook: $IpNote | PC de testes: $IpPc | PC responde: $(if ($ok) { 'SIM' } else { 'ainda nao (confira o cabo e o PC)' })" $(if ($ok) { 'Green' } else { 'Yellow' })
+T "Notebook: $(if ($meu) { $meu.IPAddress } else { 'sem IP ainda (o Armagedon esta aberto no PC?)' }) | PC de testes: $IpPc | PC responde: $(if ($ok) { 'SIM' } else { 'ainda nao (confira o cabo e o PC)' })" $(if ($ok) { 'Green' } else { 'Yellow' })
 T 'REDE DE TESTE LIGADA. Para desligar: TESTE-REDE.cmd desligar' Green

@@ -2312,6 +2312,8 @@ function Invoke-InstalarProgramas {
             try { Unblock-File $inst.FullName -ErrorAction SilentlyContinue } catch { }
             $inicio = Get-Date
             $erro = ''
+            # Um programa com problema nao pode impedir os seguintes (5o teste)
+            try {
             if ($prog.Tipo -eq 'AnyDesk') {
                 $erro = Install-AnyDeskAuto -Instalador $inst.FullName -Senha $Config.AnyDeskSenha
             } elseif ($prog.Tipo -eq 'Extrair') {
@@ -2335,7 +2337,8 @@ function Invoke-InstalarProgramas {
                 }
                 Wait-InstaladoresFilhos -Desde $inicio -Vistas $vistas
             }
-            $min = [math]::Round(((Get-Date) - $inicio).TotalMinutes, 1)
+            } catch { $erro = "erro inesperado: $($_.Exception.Message)" }
+            $min =[math]::Round(((Get-Date) - $inicio).TotalMinutes, 1)
             if (-not $erro -and -not (Test-ProgramaPronto $prog)) { $erro = 'terminou, mas o programa nao ficou instalado' }
             if ($erro) {
                 Write-Log "$($prog.Nome): FALHOU - $erro ($min min)." 'erro'
@@ -2560,6 +2563,11 @@ function Invoke-ModoAutomatico {
     if (-not (Test-Path "$script:PastaDados\logs")) { New-Item -ItemType Directory -Path "$script:PastaDados\logs" -Force | Out-Null }
     try { Start-Transcript -Path ("$script:PastaDados\logs\auto-{0}-{1:yyyyMMdd-HHmmss}.log" -f $Etapa, (Get-Date)) -Force | Out-Null } catch { }
     try { $Host.UI.RawUI.WindowTitle = 'GLOBAL LED - CONFIGURANDO SOZINHO, NAO MEXA' } catch { }
+    # 5o teste: o GO.cmd abria esta etapa com a pasta atual NO PENDRIVE. Ao tirar o
+    # pendrive, todo programa chamado depois falhava ("O nome do diretorio e invalido")
+    # e NovaLCT, LEDTool e LEDBatchController nem chegaram a ser instalados.
+    try { Set-Location -LiteralPath $script:Pasta -ErrorAction Stop; [Environment]::CurrentDirectory = $script:Pasta }
+    catch { Set-Location -LiteralPath $env:SystemRoot; [Environment]::CurrentDirectory = $env:SystemRoot }
 
     # Estado sem fila: o log vai para a tela do console e para o arquivo
     $global:Estado = [hashtable]::Synchronized(@{ Fila = $null; Falhas = 0; Final = ''; Texto = ''; Passo = 0; Total = 0; Grupo = '' })

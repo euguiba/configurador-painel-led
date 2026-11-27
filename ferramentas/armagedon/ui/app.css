@@ -300,3 +300,16 @@ i.ok { background: var(--ok); } i.erro { background: var(--erro); } i.info { bac
 .lista-inst li:last-child { border-bottom: 0; }
 .lista-inst small { margin-left: auto; color: var(--apagado); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
 @media (max-width: 1200px) { .grade-cfg { grid-template-columns: 1fr; } }
+
+/* ---------- Maquinas na rede ---------- */
+.total { grid-column: 1 / -1; }
+.maquinas { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.maquina { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-radius: 13px; border: 1px solid var(--linha); background: rgba(9,13,19,.45); text-align: left; transition: all .3s var(--curva); animation: entra .5s var(--curva) both; }
+.maquina:hover { border-color: rgba(247,81,5,.4); transform: translateY(-2px); }
+.maquina.ativo { border-color: var(--laranja); background: rgba(247,81,5,.1); box-shadow: 0 0 24px rgba(247,81,5,.18); }
+.maquina.off { opacity: .55; }
+.maquina svg { width: 28px; height: 28px; color: var(--cinza); flex: none; }
+.maquina.ativo svg { color: var(--laranja); }
+.maquina b { display: block; font-size: 14px; font-weight: 600; } .maquina small { color: var(--apagado); font-size: 12px; font-family: "Cascadia Mono", Consolas, monospace; }
+.maquina .ponto { margin-left: auto; } .maquina:not(.off) .ponto { background: var(--ok); box-shadow: 0 0 10px var(--ok); } .maquina.off .ponto { background: #4A5360; }
+.grade-central { grid-auto-flow: dense; }

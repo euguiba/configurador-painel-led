@@ -80,7 +80,7 @@
               <svg viewBox="0 0 64 64" class="radar-note"><rect x="12" y="14" width="40" height="26" rx="3"/><path d="M6 46h52l-4 5H10z"/></svg>
             </div>
             <div class="heroi-txt">
-              <div class="rotulo">NOTEBOOK · 192.168.50.2</div>
+              <div class="rotulo" id="h-rotulo">NOTEBOOK</div>
               <h2 id="h-nome">Não conectado</h2>
               <p id="h-desc">Ligue o cabo e rode o TESTE-REDE no notebook. O Armagedon procura a cada 3 segundos.</p>
               <div class="fichas">
@@ -114,6 +114,11 @@
             <div class="card-cab"><h3>Este PC</h3><span class="tag" id="pc-tag">—</span></div>
             <p class="nota" id="pc-desc">—</p>
             <div class="botoes"><button class="btn" data-acao="configPc">Configurar este PC</button></div>
+          </div>
+
+          <div class="card total">
+            <div class="card-cab"><h3>Máquinas na rede do cabo</h3><span class="tag" id="dhcp-tag">—</span></div>
+            <div class="maquinas" id="maquinas"></div>
           </div>
 
           <div class="card largo">

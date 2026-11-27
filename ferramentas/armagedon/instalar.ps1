@@ -15,7 +15,7 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 New-Item -ItemType Directory -Path $destino -Force | Out-Null
-foreach ($item in 'Armagedon.ps1','remoto.ps1','pc-de-testes.ps1','Armagedon.vbs','Armagedon.ico','ui') {
+foreach ($item in 'Armagedon.ps1','remoto.ps1','dhcp.ps1','pc-de-testes.ps1','Armagedon.vbs','Armagedon.ico','ui') {
     $src = Join-Path $origem $item
     if (-not (Test-Path $src)) { Write-Host "  Falta $item no pacote." -ForegroundColor Red; exit 1 }
     Copy-Item $src $destino -Recurse -Force

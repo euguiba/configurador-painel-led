@@ -8,7 +8,8 @@
  mostra a interface (pasta ui\) numa janela propria do Edge em modo app.
  Quando a janela fecha, o motor encerra sozinho.
 
- Credencial: 192.168.50.2\Global + campo SenhaTeste do rede-teste.json.
+ Rede do cabo: o Armagedon distribui os IPs (DHCP, 192.168.50.10 a .99).
+ Credencial: <ip>\Global + campo SenhaTeste do rede-teste.json.
  A senha NUNCA e exibida, gravada em log nem enviada a interface: so o
  CAMINHO do arquivo fica salvo em %APPDATA%\Armagedon\config.json.
 =====================================================================
@@ -20,8 +21,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Web
 
 $script:Versao   = '1.0.0'
 $script:IpPc     = '192.168.50.1'
-$script:IpNote   = '192.168.50.2'
-$script:Usuario  = '192.168.50.2\Global'
+$script:IpFixoAntigo = '192.168.50.2'   # pendrives de teste antigos (IP fixo)
+$script:Usuario  = 'Global'
 $script:Pasta    = $PSScriptRoot
 $script:PastaUi  = Join-Path $PSScriptRoot 'ui'
 $script:PastaCfg = Join-Path $env:APPDATA 'Armagedon'
@@ -30,12 +31,15 @@ $script:PastaDiag = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Arm
 New-Item -ItemType Directory -Path $script:PastaCfg -Force | Out-Null
 
 . (Join-Path $PSScriptRoot 'remoto.ps1')
+. (Join-Path $PSScriptRoot 'dhcp.ps1')
+$script:ArqLeases = Join-Path $script:PastaCfg 'leases.json'
 
 # ---------------------------------------------------------------------
 # Estado (o que a interface le em /api/estado)
 # ---------------------------------------------------------------------
 $script:S = @{
     Conectado = $false; Info = $null; Pc = $null
+    Alvo = ''; Maquinas = @(); Dhcp = @{ ativo = $false; erro = '' }
     Cred = $false; CredArq = ''; Kit = ''
     Etapa = @{ Rodando = ''; Agendada = ''; Arquivo = ''; Total = 0 }
     Painel = @(); PainelEm = ''
@@ -254,7 +258,7 @@ function Format-Erro([string]$e) {
     if (-not $e) { return '' }
     if ($e -match '(?i)access is denied|acesso negado|logon failure|nome de usu') { return 'Acesso negado: a senha do rede-teste.json nao bate com a do notebook (ou a rede de teste nao foi ligada nele).' }
     if ($e -match '(?i)TrustedHosts') { return 'Este PC ainda nao confia no notebook: use "Configurar este PC".' }
-    if ($e -match '(?i)cannot connect|nao.*conectar|WinRM cannot complete|unavailable|timed out|tempo limite|network path') { return 'Notebook nao conectado (sem resposta em 192.168.50.2).' }
+    if ($e -match '(?i)cannot connect|nao.*conectar|WinRM cannot complete|unavailable|timed out|tempo limite|network path') { return "Notebook nao conectado (sem resposta em $($script:S.Alvo))." }
     return $e
 }
 
@@ -263,6 +267,9 @@ $script:Remoto = {
     $so = New-PSSessionOption -OpenTimeout 8000 -OperationTimeout 300000
     Invoke-Command -ComputerName $ip -Credential $cred -SessionOption $so -ScriptBlock ([scriptblock]::Create($codigo)) -ArgumentList $argsR -ErrorAction Stop
 }
+
+# A conta e a mesma em todas; o usuario leva o IP da maquina na frente
+function Get-CredAlvo { if (-not $script:Cred) { return $null }; New-Object Management.Automation.PSCredential("$($script:S.Alvo)\Global", $script:Cred.Password) }
 
 # Devolve '' se pode falar com o notebook, ou o motivo
 function Test-Pronto {
@@ -273,7 +280,7 @@ function Test-Pronto {
 
 function Invoke-Notebook([string]$Chave, [scriptblock]$Codigo, [object[]]$ArgsR = @(), [scriptblock]$Fim) {
     if (Test-Pronto) { return $false }
-    return (Start-Tarefa -Chave $Chave -Trabalho $script:Remoto -Argumentos @($script:IpNote, $script:Cred, $Codigo.ToString(), $ArgsR) -Fim $Fim)
+    return (Start-Tarefa -Chave $Chave -Trabalho $script:Remoto -Argumentos @($script:S.Alvo, (Get-CredAlvo), $Codigo.ToString(), $ArgsR) -Fim $Fim)
 }
 
 # ---------------------------------------------------------------------
@@ -281,14 +288,65 @@ function Invoke-Notebook([string]$Chave, [scriptblock]$Codigo, [object[]]$ArgsR 
 # ---------------------------------------------------------------------
 function Update-EstadoPc {
     $tem = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $script:IpPc)
-    $script:S.Pc = if ($tem.Count) { @{ ok = $true; adaptador = [string]$tem[0].InterfaceAlias } } else { @{ ok = $false; adaptador = '' } }
+    $falta = @()
+    if (-not $tem.Count) { $falta += 'IP 192.168.50.1 no adaptador de cabo' }
+    $th = try { [string](Get-Item WSMan:\localhost\Client\TrustedHosts -ErrorAction Stop).Value } catch { '?' }
+    if ($th -ne '?' -and $th -notmatch '192\.168\.50\.\*|^\*$') { $falta += 'confiar em toda a rede do cabo' }
+    if (-not (Get-NetFirewallRule -Group 'Armagedon' -ErrorAction SilentlyContinue)) { $falta += 'liberar os IPs automaticos no firewall' }
+    $script:S.Pc = @{ ok = (-not $falta.Count); temIp = [bool]$tem.Count; adaptador = $(if ($tem.Count) { [string]$tem[0].InterfaceAlias } else { '' }); falta = @($falta) }
+}
+
+# ---------------------------------------------------------------------
+# Maquinas na rede do cabo (DHCP do Armagedon + quem responde no WinRM)
+# ---------------------------------------------------------------------
+function Import-Leases {
+    try { foreach ($l in @(Get-Content $script:ArqLeases -Raw -ErrorAction Stop | ConvertFrom-Json)) { [ArmDhcp]::Carregar([string]$l.mac, [string]$l.ip, [string]$l.nome) } } catch { }
+}
+function Save-Leases {
+    try { @([ArmDhcp]::Lista() | ForEach-Object { [ordered]@{ mac = $_.Mac; ip = $_.Ip; nome = $_.Nome } }) | ConvertTo-Json | Set-Content $script:ArqLeases -Encoding UTF8 } catch { }
+}
+function Update-Dhcp {
+    if (-not [ArmDhcp]::Ativo -and $script:S.Pc.temIp) { [ArmDhcp]::Iniciar() }
+    $script:S.Dhcp = @{ ativo = [ArmDhcp]::Ativo; erro = [string][ArmDhcp]::Erro }
+    Save-Leases
+}
+
+$script:TrabSondar = {
+    param($ips)
+    $con = foreach ($ip in $ips) { $c = New-Object Net.Sockets.TcpClient; @{ Ip = $ip; C = $c; A = $c.BeginConnect($ip, 5985, $null, $null) } }
+    Start-Sleep -Milliseconds 1200
+    foreach ($x in $con) { if ($x.A.IsCompleted -and $x.C.Connected) { $x.Ip }; try { $x.C.Close() } catch { } }
+}
+
+function Reset-Alvo([string]$ip) {
+    $script:S.Alvo = $ip
+    $script:S.Conectado = $false; $script:S.Info = $null; $script:S.Painel = @(); $script:S.PainelEm = ''
+    $script:Log.Clear(); $script:LogBase = 0; $script:LogGeracao++; $script:LogArq = ''; $script:LogTotalRemoto = 0
+}
+
+function Update-Maquinas([string[]]$online) {
+    $leases = @([ArmDhcp]::Lista())
+    $lista = @(foreach ($l in $leases) {
+        @{ ip = $l.Ip; mac = $l.Mac; nome = $l.Nome; online = ($online -contains $l.Ip); dhcp = $true
+           visto = $(if ($l.Visto -gt [datetime]'2000-01-01') { $l.Visto.ToString('HH:mm') } else { '' }) }
+    })
+    foreach ($ip in $online) { if (-not ($lista | Where-Object { $_.ip -eq $ip })) { $lista += @{ ip = $ip; mac = ''; nome = ''; online = $true; dhcp = $false; visto = '' } } }
+    # Nome real (vindo do WinRM) para a maquina selecionada
+    foreach ($m in $lista) { if ($m.ip -eq $script:S.Alvo -and $script:S.Info) { $m.nome = $script:S.Info.nome } }
+    $script:S.Maquinas = @($lista | Sort-Object { -[int]$_.online }, { [version]$_.ip })
+    # Se a maquina escolhida saiu, passa para a primeira que estiver ligada
+    if ((-not $script:S.Alvo -or $online -notcontains $script:S.Alvo) -and $online.Count -and -not $script:AlvoFixo) {
+        $novo = $online[0]
+        if ($novo -ne $script:S.Alvo) { Reset-Alvo $novo; Add-Aviso "Acompanhando a maquina $novo." 'info' }
+    }
+    Set-Conexao ([bool]($script:S.Alvo -and $online -contains $script:S.Alvo))
 }
 
 function Set-Conexao([bool]$ok) {
     if ($ok -eq $script:S.Conectado) { return }
     $script:S.Conectado = $ok
     if ($ok) {
-        Add-Aviso 'Notebook respondeu no cabo.' 'ok'
+        Add-Aviso "Notebook $($script:S.Alvo) respondeu no cabo." 'ok'
         $script:S.Info = $null
         [void](Invoke-Notebook -Chave 'info' -Codigo $RemInfo -Fim {
             param($r, $e)
@@ -369,7 +427,7 @@ function Start-Escolha([string]$titulo, [string]$filtro, [string]$inicial, [swit
 # ---------------------------------------------------------------------
 function Send-Itens($itens, [string]$destino) {
     $alvo = if ($destino -eq 'pendrive') { 'pendrive' } else { 'C:\ConfiguradorLED' }
-    $ok = Start-Tarefa -Chave 'enviar' -Trabalho $TrabEnviar -Argumentos @($script:IpNote, $script:Cred, $RemDestino.ToString(), $alvo, @($itens)) -Fim {
+    $ok = Start-Tarefa -Chave 'enviar' -Trabalho $TrabEnviar -Argumentos @($script:S.Alvo, (Get-CredAlvo), $RemDestino.ToString(), $alvo, @($itens)) -Fim {
         param($r, $e)
         if ($e) { Add-Aviso "Enviar: $e" 'erro' } else { Add-Aviso "Enviar: $($r[-1])" 'ok' }
     }
@@ -454,7 +512,7 @@ function Invoke-Acao($p) {
                 Add-Aviso $res.msg $(if ($res.ok) { 'info' } else { 'warn' })
             })
         }        'diag' {
-            $ok = Start-Tarefa -Chave 'diag' -Trabalho $TrabDiag -Argumentos @($script:IpNote, $script:Cred, $script:PastaDiag) -Fim {
+            $ok = Start-Tarefa -Chave 'diag' -Trabalho $TrabDiag -Argumentos @($script:S.Alvo, (Get-CredAlvo), $script:PastaDiag) -Fim {
                 param($r, $e)
                 if ($e) { Add-Aviso "Diagnostico: $e" 'erro'; return }
                 $pasta = [string]$r[-1]
@@ -478,6 +536,13 @@ function Invoke-Acao($p) {
             $ok = Invoke-Notebook -Chave 'desligarRede' -Codigo $RemDesligarRede -Fim {
                 param($r, $e) if ($e) { Add-Aviso "Desligar rede de teste: $e" 'erro' } else { Add-Aviso 'Rede de teste sendo desligada no notebook. A conexao vai cair.' 'ok' } }
             return @{ ok = [bool]$ok; msg = 'Desligando a rede de teste...' }
+        }
+        'selecionar' {
+            $ip = [string]$p.ip
+            if ($ip -notmatch '^192\.168\.50\.\d{1,3}$') { return @{ ok = $false; msg = 'IP invalido.' } }
+            $script:AlvoFixo = $true
+            if ($ip -ne $script:S.Alvo) { Reset-Alvo $ip }
+            return @{ ok = $true; msg = "Acompanhando $ip." }
         }
         'lerConfig' { return @{ ok = $true; msg = ''; config = (Get-ConfigLote) } }
         'salvarConfig' { return (Save-ConfigLote $p) }
@@ -557,6 +622,7 @@ function Get-Estado($q) {
         conectado = $script:S.Conectado; info = $script:S.Info; pc = $script:S.Pc
         cred = $script:S.Cred; credArq = $script:S.CredArq; kit = $script:S.Kit; pastaDiag = $script:PastaDiag
         pastaConfig = $script:S.PastaConfig; pendrives = @($script:S.Pendrives)
+        alvo = $script:S.Alvo; maquinas = @($script:S.Maquinas); dhcp = $script:S.Dhcp
         etapa = $script:S.Etapa
         painel = @($script:S.Painel); painelEm = $script:S.PainelEm
         ocupado = @($script:S.Ocupado.Keys | Where-Object { $script:S.Ocupado[$_] })
@@ -614,8 +680,10 @@ function Open-Janela {
 # ---------------------------------------------------------------------
 Initialize-Cfg
 Update-EstadoPc
+Import-Leases
+Update-Dhcp
 Add-Aviso "Armagedon $($script:Versao) iniciado." 'info'
-if (-not $script:S.Pc.ok) { Add-Aviso 'Este PC ainda nao tem o IP 192.168.50.1: use "Configurar este PC".' 'warn' }
+if (-not $script:S.Pc.ok) { Add-Aviso ('Este PC precisa ser configurado (' + ($script:S.Pc.falta -join ', ') + '): use "Configurar este PC".') 'warn' }
 if (-not $script:S.Cred) { Add-Aviso 'Sem a senha de teste: escolha o rede-teste.json na aba Ajustes.' 'erro' }
 if (-not $SemJanela) { Open-Janela } else { Write-Host "Armagedon em $url" }
 
@@ -632,10 +700,11 @@ while ($script:Rodando) {
     Complete-Tarefas
     if ($relPorta.Elapsed.TotalSeconds -ge 3) {
         $relPorta.Restart()
-        [void](Start-Tarefa -Chave 'porta' -Trabalho $TrabTestaPorta -Argumentos @($script:IpNote) -Fim { param($r, $e) Set-Conexao ([bool]($r | Select-Object -Last 1)) })
+        $ips = @(@([ArmDhcp]::Lista() | ForEach-Object { $_.Ip }) + $script:IpFixoAntigo + $(if ($script:S.Alvo) { $script:S.Alvo }) | Select-Object -Unique)
+        [void](Start-Tarefa -Chave 'porta' -Trabalho $script:TrabSondar -Argumentos @(, $ips) -Fim { param($r, $e) Update-Maquinas @($r | ForEach-Object { [string]$_ }) })
         if ($script:S.Conectado) { Update-Log }
     }
-    if ($relPc.Elapsed.TotalSeconds -ge 15) { $relPc.Restart(); Update-EstadoPc; Update-Pendrives }
+    if ($relPc.Elapsed.TotalSeconds -ge 15) { $relPc.Restart(); Update-EstadoPc; Update-Pendrives; Update-Dhcp }
     # A janela pergunta o estado a cada ~1 s. Sem perguntas = janela fechada.
     if (-not $SemJanela) {
         if ($script:UltimoPedido) { if (((Get-Date) - $script:UltimoPedido).TotalSeconds -gt 20) { $script:Rodando = $false } }
@@ -643,4 +712,5 @@ while ($script:Rodando) {
     }
 }
 try { $script:Listener.Stop(); $script:Listener.Close() } catch { }
+Save-Leases; [ArmDhcp]::Parar()
 try { $script:Pool.Close() } catch { }

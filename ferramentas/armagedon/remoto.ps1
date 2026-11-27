@@ -97,9 +97,9 @@ public class SrvTok {
     I 'Logon automatico' ($wl.AutoAdminLogon -eq '1') "AutoAdminLogon=$($wl.AutoAdminLogon) usuario=$($wl.DefaultUserName)"
 
     # Rede de teste
-    $ip = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq '192.168.50.2')
+    $ip = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like '192.168.50.*' })
     $senhaDisco = Test-Path 'C:\ConfiguradorLED\rede-teste.json'
-    I 'Rede de teste' $null ("{0}{1}" -f $(if ($ip.Count) { "LIGADA (IP 192.168.50.2 em $($ip[0].InterfaceAlias))" } else { 'sem o IP 192.168.50.2 (adaptador trocou de porta?)' }), $(if ($senhaDisco) { '; rede-teste.json no disco do notebook' } else { '' }))
+    I 'Rede de teste' $null ("{0}{1}" -f $(if ($ip.Count) { "LIGADA (IP $($ip[0].IPAddress) em $($ip[0].InterfaceAlias), $(if ($ip[0].PrefixOrigin -eq 'Dhcp') { 'automatico' } else { 'fixo' }))" } else { 'sem IP da rede do cabo' }), $(if ($senhaDisco) { '; rede-teste.json no disco do notebook' } else { '' }))
 
     # Modo automatico
     $ta = Get-ScheduledTask -TaskName 'PainelLED - Modo automatico' -ErrorAction SilentlyContinue

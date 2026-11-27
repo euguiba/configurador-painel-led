@@ -186,6 +186,20 @@ $('#btn-enviar-cfg').addEventListener('click', async e => {
     acao('enviarConfig', { destino }, e.target);
 });
 
+// ---------------- Maquinas na rede ----------------
+let maqHash = '';
+function desenharMaquinas(e) {
+  const d = e.dhcp || {};
+  $('#dhcp-tag').textContent = d.ativo ? 'IPs automáticos ligados' : d.erro ? 'IPs automáticos com erro' : 'IPs automáticos desligados';
+  $('#dhcp-tag').className = 'tag ' + (d.ativo ? 'ok' : 'warn'); $('#dhcp-tag').title = d.erro || '';
+  const lista = e.maquinas || [];
+  const h = JSON.stringify([lista, e.alvo, d.ativo]); if (h === maqHash) return; maqHash = h;
+  const ico = '<svg viewBox="0 0 64 64"><rect x="12" y="14" width="40" height="26" rx="3"/><path d="M6 46h52l-4 5H10z"/></svg>';
+  $('#maquinas').innerHTML = lista.length ? lista.map((m, k) => `<button class="maquina ${m.online ? '' : 'off'} ${m.ip === e.alvo ? 'ativo' : ''}" data-ip="${esc(m.ip)}" style="animation-delay:${k * 40}ms">${ico}<div><b>${esc(m.nome || 'Notebook')}</b><small>${esc(m.ip)}${m.online ? '' : ' · desligado'}</small></div><i class="ponto"></i></button>`).join('')
+    : `<p class="nota">${d.ativo ? 'Nenhuma máquina ainda. Ligue o cabo no notebook: ele recebe o IP sozinho e aparece aqui.' : 'Configure este PC (aba Ajustes) para ligar os IPs automáticos da rede do cabo.'}</p>`;
+  $$('#maquinas .maquina').forEach(b => b.addEventListener('click', () => acao('selecionar', { ip: b.dataset.ip })));
+}
+
 // ---------------- Linha do tempo das etapas ----------------
 const ETAPAS = [['Preparar', 'Wi-Fi e agenda'], ['Configurar', 'Instala tudo'], ['Final', 'Confere e fecha']];
 function estadoEtapas(et, conectado) {
@@ -306,17 +320,19 @@ function aplicar(e) {
   $('#pilula span').textContent = on ? (e.info?.nome ? `Conectado · ${e.info.nome}` : 'Conectado') : 'Notebook não conectado';
   $('#heroi').classList.toggle('on', on);
   $('#h-nome').textContent = on ? (e.info?.nome || 'Conectando…') : 'Não conectado';
-  $('#h-desc').textContent = on ? 'Respondendo em 192.168.50.2 pelo cabo. Log e verificação ao vivo.' :
-    !e.pc?.ok ? 'Este PC está sem o IP 192.168.50.1. Use “Configurar este PC” (também quando o adaptador USB trocar de porta).' :
-    'Ligue o cabo e rode o TESTE-REDE no notebook. O Armagedon procura a cada 3 segundos.';
+  desenharMaquinas(e);
+  $('#h-rotulo').textContent = 'NOTEBOOK · ' + (e.alvo || 'aguardando');
+  $('#h-desc').textContent = on ? `Respondendo em ${e.alvo} pelo cabo. Log e verificação ao vivo.` :
+    !e.pc?.ok ? 'Este PC ainda não está pronto para ser o servidor da rede do cabo. Use “Configurar este PC”.' :
+    'Ligue o cabo no notebook: ele recebe o IP sozinho e aparece em Máquinas na rede.';
   $('#h-fab').textContent = e.info?.fabricante || '—'; $('#h-mod').textContent = e.info?.modelo || '—'; $('#h-ser').textContent = e.info?.serie || '—';
   if (conectadoAntes !== null && conectadoAntes !== on) toast(on ? 'Notebook conectado!' : 'Notebook desconectado.', on ? 'ok' : 'warn');
   conectadoAntes = on;
 
   // Este PC / ajustes
   const pcOk = !!e.pc?.ok;
-  for (const s of ['#pc-tag', '#aj-pc-tag']) { $(s).textContent = pcOk ? '192.168.50.1' : 'sem IP'; $(s).className = 'tag ' + (pcOk ? 'ok' : 'warn'); }
-  $('#pc-desc').textContent = pcOk ? `IP de teste no adaptador “${e.pc.adaptador}”.` : 'O adaptador de cabo ainda não tem o IP 192.168.50.1.';
+  for (const s of ['#pc-tag', '#aj-pc-tag']) { $(s).textContent = pcOk ? 'pronto' : e.pc?.temIp ? 'reconfigurar' : 'sem IP'; $(s).className = 'tag ' + (pcOk ? 'ok' : 'warn'); }
+  $('#pc-desc').textContent = pcOk ? `Servidor da rede do cabo no adaptador “${e.pc.adaptador}” (192.168.50.1).` : 'Falta: ' + (e.pc?.falta || []).join('; ') + '. Clique em Configurar este PC.';
   $('#aj-cred-tag').textContent = e.cred ? 'carregada' : 'faltando'; $('#aj-cred-tag').className = 'tag ' + (e.cred ? 'ok' : 'erro');
   $('#aj-cred').textContent = e.credArq || 'Nenhum arquivo escolhido.';
   $('#aj-kit-tag').textContent = e.kit ? 'ok' : 'faltando'; $('#aj-kit-tag').className = 'tag ' + (e.kit ? 'ok' : 'warn');
@@ -385,7 +401,8 @@ function demoApi(caminho, corpo) {
   if (demoT === 2) demoAv.push({ id: 1, hora: '10:41:00', nivel: 'ok', texto: 'Notebook respondeu no cabo.' });
   const on = demoT > 1;
   return Promise.resolve({
-    versao: '1.0.0', conectado: on, pc: { ok: true, adaptador: 'Ethernet 2' }, cred: true, credArq: 'C:\\…\\instaladores-locais\\rede-teste.json', kit: 'C:\\…\\public\\downloads',
+    versao: '1.0.0', conectado: on, alvo: '192.168.50.10', dhcp: { ativo: true, erro: '' },
+    maquinas: [{ ip: '192.168.50.10', nome: 'GLED-PE0G44PH', online: on }, { ip: '192.168.50.11', nome: 'GLED-PF3K21XA', online: true }, { ip: '192.168.50.12', nome: 'DESKTOP-8H2LQ0', online: false }], pc: { ok: true, temIp: true, adaptador: 'Ethernet 2', falta: [] }, cred: true, credArq: 'C:\\…\\instaladores-locais\\rede-teste.json', kit: 'C:\\…\\public\\downloads',
     info: on ? { nome: 'GLED-PE0G44PH', fabricante: 'LENOVO', modelo: 'IdeaPad 82X5', serie: 'PE0G44PH' } : null,
     etapa: { Rodando: on ? 'Configurar' : '', Agendada: '', Arquivo: 'auto-Configurar-20261126-104100.log', Total: demoLog.length },
     painel: on ? [
