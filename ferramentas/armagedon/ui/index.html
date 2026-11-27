@@ -52,6 +52,7 @@
       <button data-aba="instalacao"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h7"/></svg><span>Instalação ao vivo</span><b id="badge-log" class="badge"></b></button>
       <button data-aba="verificacao"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></svg><span>Verificação</span><b id="badge-ver" class="badge"></b></button>
       <button data-aba="acoes"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Ações</span></button>
+      <button data-aba="configuracoes"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Configurações</span><b id="badge-cfg" class="badge alerta"></b></button>
       <button data-aba="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>Ajustes</span><b id="badge-aj" class="badge alerta"></b></button>
     </nav>
     <div class="lateral-pe">
@@ -197,6 +198,44 @@
             <div class="botoes">
               <button class="btn" id="btn-reiniciar">Reiniciar o notebook</button>
               <button class="btn vermelho" id="btn-rede">Desligar a rede de teste</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONFIGURACOES -->
+      <section class="pagina" data-pagina="configuracoes">
+        <div class="grade-cfg">
+          <div class="card">
+            <div class="card-cab"><h3>Configuração das máquinas</h3><span class="tag" id="cfg-tag">—</span></div>
+            <p class="nota">Vale para todas as máquinas do lote. Fica no config-local.json da pasta de configurações. Senhas: deixe o campo vazio para manter a atual.</p>
+            <form id="form-cfg" class="form" autocomplete="off">
+              <label class="campo"><span>Rede Wi-Fi</span><input name="wifiNome" placeholder="Nome da rede da empresa"></label>
+              <label class="campo"><span>Senha do Wi-Fi</span><input name="wifiSenha" type="password" data-senha="wifiSenhaDefinida"></label>
+              <label class="campo"><span>Senha do AnyDesk <small>(acesso não supervisionado)</small></span><input name="anydeskSenha" type="password" data-senha="anydeskDefinida"></label>
+              <label class="campo"><span>Prefixo do nome <small>(nome = prefixo + série)</small></span><input name="prefixo" maxlength="10" placeholder="ex.: GLED-"><em id="cfg-exemplo"></em></label>
+              <label class="campo"><span>Atualizações do Windows às</span><input name="hora" type="time" value="00:30"></label>
+              <label class="campo"><span>Senha de teste <small>(só pendrive TESTE)</small></span><input name="senhaTeste" type="password" data-senha="senhaTesteDefinida"></label>
+              <div class="botoes"><button class="btn primario" type="submit" id="btn-salvar-cfg">Salvar configuração</button><button class="btn" type="button" id="btn-recarregar-cfg">Desfazer alterações</button></div>
+            </form>
+          </div>
+
+          <div class="coluna">
+            <div class="card">
+              <div class="card-cab"><h3>Montar pendrive</h3><button class="btn-texto" data-acao="atualizarPendrives">Atualizar</button></div>
+              <p class="nota">Copia o kit, os instaladores e a configuração acima para o pendrive. Não apaga seus arquivos.</p>
+              <div class="pendrives" id="pendrives"></div>
+              <div class="segmento" id="modo-pendrive">
+                <button data-m="oficial" class="ativo">Oficial</button><button data-m="teste">Teste (com rede pelo cabo)</button>
+              </div>
+              <p class="nota" id="modo-nota">Oficial: sem nada de teste. Se o pendrive já foi de teste, os arquivos de teste são removidos.</p>
+              <div class="botoes"><button class="btn primario" id="btn-montar"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Montar pendrive</button></div>
+            </div>
+            <div class="card">
+              <div class="card-cab"><h3>Instaladores</h3><span class="tag" id="inst-tag">—</span></div>
+              <ul class="lista-inst" id="lista-inst"></ul>
+              <code class="caminho" id="cfg-pasta">—</code>
+              <div class="botoes"><button class="btn" data-acao="escolherPastaConfig">Escolher pasta de configurações…</button><button class="btn" id="btn-enviar-cfg">Enviar config ao notebook</button></div>
             </div>
           </div>
         </div>

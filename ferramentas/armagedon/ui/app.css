@@ -275,3 +275,28 @@ i.ok { background: var(--ok); } i.erro { background: var(--erro); } i.info { bac
   .grade-acoes { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* ---------- Configuracoes ---------- */
+.grade-cfg { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: start; }
+.coluna { display: grid; gap: 18px; }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; margin-top: 18px; }
+.form .botoes { grid-column: span 2; margin-top: 6px; }
+.campo { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; color: var(--cinza); font-weight: 500; }
+.campo small { color: var(--apagado); font-weight: 400; }
+.campo em { font-style: normal; font-size: 11.5px; color: var(--laranja-2); min-height: 14px; }
+.campo input { background: rgba(9,13,19,.55); border: 1px solid var(--linha); border-radius: 11px; padding: 11px 13px; color: var(--texto); font: inherit; font-size: 14px; outline: none; user-select: text; transition: border-color .25s, box-shadow .25s; color-scheme: dark; }
+.campo input:focus { border-color: rgba(247,81,5,.6); box-shadow: 0 0 0 4px rgba(247,81,5,.12); }
+.campo input.mudou { border-color: rgba(255,193,69,.5); }
+.campo input::placeholder { color: #5C6672; }
+.pendrives { display: grid; gap: 8px; margin: 14px 0; }
+.pendrive { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--linha); background: rgba(9,13,19,.4); text-align: left; transition: all .25s var(--curva); }
+.pendrive:hover { border-color: rgba(247,81,5,.4); }
+.pendrive.ativo { border-color: var(--laranja); background: rgba(247,81,5,.1); box-shadow: 0 0 20px rgba(247,81,5,.15); }
+.pendrive svg { width: 26px; height: 26px; color: var(--laranja); flex: none; }
+.pendrive b { display: block; font-weight: 600; font-size: 14px; } .pendrive small { color: var(--apagado); font-size: 12px; }
+.pendrive .tag { margin-left: auto; }
+.lista-inst { list-style: none; padding: 0; display: grid; gap: 6px; }
+.lista-inst li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; padding: 6px 0; border-bottom: 1px solid var(--linha); }
+.lista-inst li:last-child { border-bottom: 0; }
+.lista-inst small { margin-left: auto; color: var(--apagado); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
+@media (max-width: 1200px) { .grade-cfg { grid-template-columns: 1fr; } }

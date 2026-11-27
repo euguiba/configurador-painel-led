@@ -58,9 +58,9 @@ function Add-Aviso([string]$texto, [string]$nivel = 'info') {
 # ---------------------------------------------------------------------
 # Configuracao (so caminhos, nunca a senha)
 # ---------------------------------------------------------------------
-function Get-Cfg { try { Get-Content $script:ArqCfg -Raw -ErrorAction Stop | ConvertFrom-Json } catch { [pscustomobject]@{ RedeTeste = ''; Kit = '' } } }
+function Get-Cfg { try { Get-Content $script:ArqCfg -Raw -ErrorAction Stop | ConvertFrom-Json } catch { [pscustomobject]@{ RedeTeste = ''; Kit = ''; PastaConfig = '' } } }
 function Save-Cfg {
-    [ordered]@{ RedeTeste = $script:S.CredArq; Kit = $script:S.Kit } | ConvertTo-Json | Set-Content $script:ArqCfg -Encoding UTF8
+    [ordered]@{ RedeTeste = $script:S.CredArq; Kit = $script:S.Kit; PastaConfig = $script:S.PastaConfig } | ConvertTo-Json | Set-Content $script:ArqCfg -Encoding UTF8
 }
 
 function Find-Acima([string]$relativo) {
@@ -95,9 +95,130 @@ function Initialize-Cfg {
     $kit = if ($cfg.Kit -and (Test-Path -LiteralPath (Join-Path $cfg.Kit 'ConfiguradorPainelLED.ps1'))) { $cfg.Kit } else {
         $k = Find-Acima 'public\downloads\ConfiguradorPainelLED.ps1'; if ($k) { Split-Path $k } else { '' } }
     $script:S.Kit = $kit
+    $pc = if ($cfg.PastaConfig -and (Test-Path -LiteralPath $cfg.PastaConfig)) { $cfg.PastaConfig }
+          elseif ($arq) { Split-Path $arq } else { Find-Acima 'instaladores-locais' }
+    $script:S.PastaConfig = [string]$pc
+    Update-Pendrives
     Save-Cfg
 }
 
+# ---------------------------------------------------------------------
+# Configuracao unica do lote (config-local.json + rede-teste.json)
+# As senhas nunca vao para a interface: ela so sabe se estao definidas.
+# ---------------------------------------------------------------------
+$script:ProgramasEsperados = @(
+    @{ Nome = 'AnyDesk'; Arquivo = 'AnyDesk*.exe' }, @{ Nome = 'LedVision'; Arquivo = 'LEDVISION*.exe' },
+    @{ Nome = 'NovaLCT'; Arquivo = 'NovaLCT*.exe' }, @{ Nome = 'LED Tool'; Arquivo = 'LEDTool*.exe' },
+    @{ Nome = 'LEDBatchController'; Arquivo = 'LEDBatchController*.exe' })
+
+function Read-JsonArq([string]$arq) {
+    $o = [ordered]@{}
+    if ($arq -and (Test-Path -LiteralPath $arq)) {
+        try { (Get-Content -LiteralPath $arq -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $o[$_.Name] = $_.Value } } catch { }
+    }
+    return $o
+}
+function Get-Valor($o, [string]$k) { $v = [string]$o[$k]; if ($v -match '^COLOQUE') { '' } else { $v.Trim() } }
+
+function Get-ConfigLote {
+    $pasta = $script:S.PastaConfig
+    if (-not $pasta -or -not (Test-Path -LiteralPath $pasta)) { return @{ pasta = ''; existe = $false } }
+    $c = Read-JsonArq (Join-Path $pasta 'config-local.json')
+    $r = Read-JsonArq (Join-Path $pasta 'rede-teste.json')
+    $progs = foreach ($p in $script:ProgramasEsperados) {
+        $a = Get-ChildItem -LiteralPath $pasta -Filter $p.Arquivo -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        @{ nome = $p.Nome; arquivo = $(if ($a) { $a.Name } else { '' }); mb = $(if ($a) { [Math]::Round($a.Length / 1MB) } else { 0 }) }
+    }
+    @{
+        pasta = $pasta; existe = $true
+        wifiNome = (Get-Valor $c 'WifiNome'); prefixo = (Get-Valor $c 'PrefixoNome')
+        hora = $(if (Get-Valor $c 'HoraAtualizacao') { Get-Valor $c 'HoraAtualizacao' } else { '00:30' })
+        anydeskDefinida = [bool](Get-Valor $c 'AnyDeskSenha'); wifiSenhaDefinida = [bool](Get-Valor $c 'WifiSenha')
+        senhaTesteDefinida = [bool](Get-Valor $r 'SenhaTeste')
+        programas = @($progs)
+    }
+}
+
+function Save-ConfigLote($p) {
+    $pasta = $script:S.PastaConfig
+    if (-not $pasta -or -not (Test-Path -LiteralPath $pasta)) { return @{ ok = $false; msg = 'Escolha antes a pasta de configuracoes (a instaladores-locais).' } }
+    $hora = ([string]$p.hora).Trim()
+    if ($hora -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { return @{ ok = $false; msg = 'Horario de atualizacao invalido: use HH:MM, por exemplo 00:30.' } }
+    $prefixo = ([string]$p.prefixo).Trim().ToUpper()
+    if ($prefixo -and $prefixo -notmatch '^[A-Z0-9-]{1,10}$') { return @{ ok = $false; msg = 'Prefixo do nome: so letras, numeros e hifen, ate 10 caracteres.' } }
+    $wifi = ([string]$p.wifiNome).Trim()
+
+    $arqC = Join-Path $pasta 'config-local.json'
+    $c = Read-JsonArq $arqC
+    if (-not $c.Contains('_LEIA')) { $c['_LEIA'] = 'Tem senhas: nao envie para ninguem. O modo automatico apaga a copia do notebook quando termina. Editado pelo Armagedon.' }
+    $c['WifiNome'] = $wifi; $c['PrefixoNome'] = $prefixo; $c['HoraAtualizacao'] = $hora
+    # Campo de senha vazio = manter a atual
+    if ([string]$p.anydeskSenha) { $c['AnyDeskSenha'] = [string]$p.anydeskSenha } elseif (-not $c.Contains('AnyDeskSenha')) { $c['AnyDeskSenha'] = '' }
+    if ([string]$p.wifiSenha) { $c['WifiSenha'] = [string]$p.wifiSenha } elseif (-not $c.Contains('WifiSenha')) { $c['WifiSenha'] = '' }
+    if ($p.limparWifiSenha) { $c['WifiSenha'] = '' }
+    if (Test-Path -LiteralPath $arqC) { Copy-Item -LiteralPath $arqC "$arqC.anterior" -Force }
+    $c | ConvertTo-Json | Set-Content -LiteralPath $arqC -Encoding UTF8
+
+    if ([string]$p.senhaTeste) {
+        $arqR = Join-Path $pasta 'rede-teste.json'
+        $r = Read-JsonArq $arqR
+        $r['SenhaTeste'] = [string]$p.senhaTeste
+        $r | ConvertTo-Json | Set-Content -LiteralPath $arqR -Encoding UTF8
+        Set-Credencial $arqR; Save-Cfg
+    }
+    $p = $null
+    $avisos = @()
+    if (-not $wifi) { $avisos += 'sem Wi-Fi' }
+    if (-not (Get-Valor $c 'AnyDeskSenha')) { $avisos += 'sem senha do AnyDesk' }
+    $msg = 'Configuracao salva' + $(if ($avisos) { " (atencao: $($avisos -join ', '))" } else { '' }) + '.'
+    Add-Aviso $msg $(if ($avisos) { 'warn' } else { 'ok' })
+    return @{ ok = $true; msg = $msg }
+}
+
+function Update-Pendrives {
+    $script:S.Pendrives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' -ErrorAction SilentlyContinue | Where-Object { $_.Size -gt 200MB } | ForEach-Object {
+        $raiz = "$($_.DeviceID)\"
+        $modo = ''
+        try { $modo = [string](Get-Content (Join-Path $raiz '_sistema\pendrive.json') -Raw -ErrorAction Stop | ConvertFrom-Json).Modo } catch { }
+        if (-not $modo -and (Test-Path (Join-Path $raiz 'ConfiguradorPainelLED.ps1'))) { $modo = $(if (Test-Path (Join-Path $raiz 'rede-teste.json')) { 'teste' } else { 'kit' }) }
+        @{ unidade = [string]$_.DeviceID; nome = [string]$_.VolumeName; totalGb = [Math]::Round($_.Size / 1GB, 1); livreGb = [Math]::Round($_.FreeSpace / 1GB, 1); modo = $modo }
+    })
+}
+
+# Monta o pendrive: kit + Instaladores + config-local.json (+ rede-teste no de TESTE).
+# Nao apaga nada do usuario; so tira do pendrive OFICIAL o que e de teste.
+$script:TrabMontar = {
+    param($kit, $pastaCfg, $unidade, $modo, $versao)
+    $raiz = "$unidade\"
+    if (-not (Test-Path $raiz)) { throw "O pendrive $unidade nao esta mais plugado." }
+    $log = New-Object Collections.ArrayList
+    $soTeste = @('TESTE-REDE.cmd', 'rede-teste.ps1', 'rede-teste.json')
+    $fora = @('*.zip', 'config-local.exemplo.json', 'config-local.json', 'rede-teste.json')
+    if ($modo -ne 'teste') { $fora += $soTeste }
+    & robocopy.exe $kit $raiz /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XF @fora /XD diagnostico Backups Inventario | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar o kit (robocopy codigo $LASTEXITCODE). O pendrive tem espaco?" }
+    [void]$log.Add('kit copiado')
+    $inst = Join-Path $raiz 'Instaladores'
+    & robocopy.exe $pastaCfg $inst *.exe *.msi /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar os instaladores (robocopy codigo $LASTEXITCODE). O pendrive tem espaco?" }
+    [void]$log.Add("$(@(Get-ChildItem $inst -File -ErrorAction SilentlyContinue).Count) instalador(es)")
+    $cfgArq = Join-Path $pastaCfg 'config-local.json'
+    if (Test-Path $cfgArq) { Copy-Item $cfgArq $raiz -Force; [void]$log.Add('config-local.json') } else { [void]$log.Add('SEM config-local.json') }
+    if ($modo -eq 'teste') {
+        $rt = Join-Path $pastaCfg 'rede-teste.json'
+        if (-not (Test-Path $rt)) { throw 'Pendrive de TESTE precisa do rede-teste.json (defina a senha de teste).' }
+        Copy-Item $rt $raiz -Force; [void]$log.Add('rede de teste')
+    } else {
+        foreach ($x in @((Join-Path $raiz 'TESTE-REDE.cmd'), (Join-Path $raiz 'rede-teste.json'), (Join-Path $raiz '_sistema\rede-teste.ps1'))) {
+            if (Test-Path $x) { Remove-Item $x -Force; [void]$log.Add("removido $(Split-Path $x -Leaf)") }
+        }
+    }
+    New-Item -ItemType Directory -Path (Join-Path $raiz '_sistema') -Force | Out-Null
+    [ordered]@{ Modo = $modo; MontadoEm = (Get-Date -Format 'dd/MM/yyyy HH:mm'); PorArmagedon = $versao } | ConvertTo-Json |
+        Set-Content (Join-Path $raiz '_sistema\pendrive.json') -Encoding UTF8
+    if (-not (Test-Path (Join-Path $raiz 'GO.cmd'))) { throw 'O GO.cmd nao chegou ao pendrive. A pasta do kit esta certa?' }
+    return ($log -join ', ')
+}
 # ---------------------------------------------------------------------
 # Trabalho em segundo plano
 # ---------------------------------------------------------------------
@@ -358,6 +479,39 @@ function Invoke-Acao($p) {
                 param($r, $e) if ($e) { Add-Aviso "Desligar rede de teste: $e" 'erro' } else { Add-Aviso 'Rede de teste sendo desligada no notebook. A conexao vai cair.' 'ok' } }
             return @{ ok = [bool]$ok; msg = 'Desligando a rede de teste...' }
         }
+        'lerConfig' { return @{ ok = $true; msg = ''; config = (Get-ConfigLote) } }
+        'salvarConfig' { return (Save-ConfigLote $p) }
+        'escolherPastaConfig' {
+            return (Start-Escolha 'Pasta de configuracoes: escolha qualquer arquivo dentro dela (ex.: config-local.json)' 'Configuracoes e instaladores|*.json;*.exe;*.msi|Todos|*.*' $script:S.PastaConfig -Fim {
+                param($r, $e)
+                $arq = @($r) | Where-Object { $_ } | Select-Object -First 1
+                if ($e) { Add-Aviso "Escolher pasta: $e" 'erro'; return }
+                if (-not $arq) { Add-Aviso 'Nenhuma pasta escolhida.' 'info'; return }
+                $script:S.PastaConfig = Split-Path ([string]$arq)
+                $rt = Join-Path $script:S.PastaConfig 'rede-teste.json'
+                if (Test-Path $rt) { Set-Credencial $rt }
+                Save-Cfg; Add-Aviso "Pasta de configuracoes: $($script:S.PastaConfig)" 'ok'
+            })
+        }
+        'atualizarPendrives' { Update-Pendrives; return @{ ok = $true; msg = '' } }
+        'montarPendrive' {
+            $u = [string]$p.unidade; $modo = $(if ($p.modo -eq 'teste') { 'teste' } else { 'oficial' })
+            if (-not (@($script:S.Pendrives) | Where-Object { $_.unidade -eq $u })) { return @{ ok = $false; msg = 'Esse pendrive nao esta na lista. Plugue e atualize.' } }
+            if (-not $script:S.Kit) { return @{ ok = $false; msg = 'Escolha a pasta do kit na aba Ajustes.' } }
+            if (-not $script:S.PastaConfig) { return @{ ok = $false; msg = 'Escolha a pasta de configuracoes.' } }
+            $ok = Start-Tarefa -Chave 'montar' -Trabalho $script:TrabMontar -Argumentos @($script:S.Kit, $script:S.PastaConfig, $u, $modo, $script:Versao) -Fim {
+                param($r, $e)
+                Update-Pendrives
+                if ($e) { Add-Aviso "Montar pendrive: $e" 'erro' } else { Add-Aviso "Pendrive pronto: $($r[-1])." 'ok' }
+            }
+            return @{ ok = [bool]$ok; msg = $(if ($ok) { "Montando o pendrive $u ($modo)... pode levar alguns minutos." } else { 'Ja existe um pendrive sendo montado.' }) }
+        }
+        'enviarConfig' {
+            $m = Test-Pronto; if ($m) { return @{ ok = $false; msg = $m } }
+            $arq = Join-Path $script:S.PastaConfig 'config-local.json'
+            if (-not (Test-Path $arq)) { return @{ ok = $false; msg = 'Ainda nao existe config-local.json: salve a configuracao primeiro.' } }
+            return (Send-Itens @(@{ Local = $arq; Sub = '' }) ([string]$p.destino))
+        }
         default { return @{ ok = $false; msg = "Acao desconhecida: $acao" } }
     }
 }
@@ -402,6 +556,7 @@ function Get-Estado($q) {
         versao = $script:Versao
         conectado = $script:S.Conectado; info = $script:S.Info; pc = $script:S.Pc
         cred = $script:S.Cred; credArq = $script:S.CredArq; kit = $script:S.Kit; pastaDiag = $script:PastaDiag
+        pastaConfig = $script:S.PastaConfig; pendrives = @($script:S.Pendrives)
         etapa = $script:S.Etapa
         painel = @($script:S.Painel); painelEm = $script:S.PainelEm
         ocupado = @($script:S.Ocupado.Keys | Where-Object { $script:S.Ocupado[$_] })
@@ -480,7 +635,7 @@ while ($script:Rodando) {
         [void](Start-Tarefa -Chave 'porta' -Trabalho $TrabTestaPorta -Argumentos @($script:IpNote) -Fim { param($r, $e) Set-Conexao ([bool]($r | Select-Object -Last 1)) })
         if ($script:S.Conectado) { Update-Log }
     }
-    if ($relPc.Elapsed.TotalSeconds -ge 15) { $relPc.Restart(); Update-EstadoPc }
+    if ($relPc.Elapsed.TotalSeconds -ge 15) { $relPc.Restart(); Update-EstadoPc; Update-Pendrives }
     # A janela pergunta o estado a cada ~1 s. Sem perguntas = janela fechada.
     if (-not $SemJanela) {
         if ($script:UltimoPedido) { if (((Get-Date) - $script:UltimoPedido).TotalSeconds -gt 20) { $script:Rodando = $false } }

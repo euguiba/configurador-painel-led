@@ -10,6 +10,7 @@ const TITULOS = {
   instalacao: ['Instalação ao vivo', 'O log do modo automático, linha a linha'],
   verificacao: ['Verificação', 'AnyDesk, LedVision, LED Tool, logon e programas'],
   acoes: ['Ações', 'Comandos enviados ao notebook'],
+  configuracoes: ['Configurações', 'Uma configuração para todas as máquinas e o pendrive pronto'],
   ajustes: ['Ajustes', 'Este PC, senha de teste e pasta do kit'],
 };
 const ICONES = {
@@ -37,6 +38,7 @@ function irPara(aba) {
   const topo = $('.topo'); topo.classList.add('troca');
   setTimeout(() => { $('#titulo').textContent = TITULOS[aba][0]; $('#subtitulo').textContent = TITULOS[aba][1]; topo.classList.remove('troca'); }, 220);
   abaAtual = aba;
+  if (aba === 'configuracoes') carregarConfig();
   if (aba === 'instalacao') { naoLidas = 0; badge('#badge-log', 0); if ($('#auto-rolar').checked) rolarFim(); }
 }
 function moverIndicador() {
@@ -47,7 +49,7 @@ function moverIndicador() {
 $$('#nav button').forEach(b => b.addEventListener('click', () => irPara(b.dataset.aba)));
 window.addEventListener('resize', moverIndicador);
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey && e.key >= '1' && e.key <= '5') { irPara(Object.keys(TITULOS)[+e.key - 1]); e.preventDefault(); }
+  if (e.ctrlKey && e.key >= '1' && e.key <= '6') { irPara(Object.keys(TITULOS)[+e.key - 1]); e.preventDefault(); }
 });
 
 function badge(sel, n) { const b = $(sel); b.textContent = n > 99 ? '99+' : n; b.classList.toggle('mostra', n > 0); }
@@ -116,6 +118,72 @@ $('#btn-reiniciar').addEventListener('click', async e => {
 });
 $('#btn-rede').addEventListener('click', async e => {
   if (await confirmar('Desligar a rede de teste?', 'Tira a senha temporária, o IP fixo e o acesso remoto do notebook. Depois disso o Armagedon só volta a enxergá-lo se o TESTE-REDE for rodado nele de novo.', 'Desligar')) acao('desligarRede', {}, e.target);
+});
+
+// ---------------- Configuracoes ----------------
+const form = $('#form-cfg');
+let cfgAtual = null, pendriveSel = '', modoPendrive = 'oficial';
+async function carregarConfig() {
+  const r = await api('/api/acao', { acao: 'lerConfig' });
+  const c = r?.config; cfgAtual = c; if (!c) return;
+  $('#cfg-pasta').textContent = c.pasta || 'Nenhuma pasta escolhida (a instaladores-locais).';
+  for (const i of form.querySelectorAll('input')) {
+    i.classList.remove('mudou');
+    if (i.type === 'password') { i.value = ''; i.placeholder = c[i.dataset.senha] ? '•••••••• definida (vazio = manter)' : 'não definida'; }
+    else if (i.name === 'hora') i.value = c.hora || '00:30';
+    else i.value = c[i.name] || '';
+  }
+  exemploNome();
+  const falta = c.existe ? [!c.wifiNome && 'Wi-Fi', !c.anydeskDefinida && 'AnyDesk'].filter(Boolean) : ['pasta'];
+  $('#cfg-tag').textContent = !c.existe ? 'sem pasta' : falta.length ? 'falta ' + falta.join(' e ') : 'completa';
+  $('#cfg-tag').className = 'tag ' + (falta.length ? 'warn' : 'ok');
+  badge('#badge-cfg', falta.length ? 1 : 0);
+  const progs = c.programas || [], ok = progs.filter(p => p.arquivo).length;
+  $('#inst-tag').textContent = `${ok} de ${progs.length}`; $('#inst-tag').className = 'tag ' + (ok === progs.length && ok ? 'ok' : 'warn');
+  $('#lista-inst').innerHTML = progs.map(p => `<li><i class="ponto ${p.arquivo ? 'ok' : 'erro'}"></i>${esc(p.nome)}<small>${p.arquivo ? esc(p.arquivo) + ' · ' + p.mb + ' MB' : 'faltando'}</small></li>`).join('') || '<li class="nota">Escolha a pasta de configurações.</li>';
+}
+function exemploNome() {
+  const p = form.prefixo.value.trim().toUpperCase();
+  $('#cfg-exemplo').textContent = p ? `ex.: ${(p + 'PE0G44PH').slice(0, 15)}` : 'sem prefixo: o nome do Windows não muda';
+}
+form.prefixo.addEventListener('input', exemploNome);
+form.addEventListener('input', e => e.target.classList.add('mudou'));
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(form));
+  const r = await acao('salvarConfig', d, $('#btn-salvar-cfg'));
+  for (const i of form.querySelectorAll('input[type=password]')) i.value = '';
+  if (r?.ok) carregarConfig();
+});
+$('#btn-recarregar-cfg').addEventListener('click', carregarConfig);
+$$('#modo-pendrive button').forEach(b => b.addEventListener('click', () => {
+  $$('#modo-pendrive button').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo'); modoPendrive = b.dataset.m;
+  $('#modo-nota').textContent = modoPendrive === 'teste'
+    ? 'Teste: inclui o TESTE-REDE e a senha de teste, para o Armagedon acompanhar pelo cabo. Não use em máquina de cliente.'
+    : 'Oficial: sem nada de teste. Se o pendrive já foi de teste, os arquivos de teste são removidos.';
+}));
+let pendHash = '';
+function desenharPendrives(lista, montando) {
+  if (!lista.some(p => p.unidade === pendriveSel)) pendriveSel = lista[0]?.unidade || '';
+  const h = JSON.stringify([lista, pendriveSel]);
+  $('#btn-montar').classList.toggle('girando', montando); $('#btn-montar').disabled = montando || !pendriveSel;
+  if (h === pendHash) return; pendHash = h;
+  const ico = '<svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="8" rx="1"/><rect x="5" y="10" width="14" height="12" rx="2"/></svg>';
+  const tag = m => m === 'teste' ? '<span class="tag warn">TESTE</span>' : m === 'oficial' || m === 'kit' ? '<span class="tag ok">kit</span>' : '<span class="tag">vazio</span>';
+  $('#pendrives').innerHTML = lista.length ? lista.map(p => `<button class="pendrive ${p.unidade === pendriveSel ? 'ativo' : ''}" data-u="${esc(p.unidade)}">${ico}<div><b>${esc(p.unidade)} ${esc(p.nome || 'Pendrive')}</b><small>${p.livreGb} GB livres de ${p.totalGb} GB</small></div>${tag(p.modo)}</button>`).join('')
+    : '<p class="nota">Nenhum pendrive plugado neste PC.</p>';
+  $$('#pendrives .pendrive').forEach(b => b.addEventListener('click', () => { pendriveSel = b.dataset.u; pendHash = ''; desenharPendrives(lista, montando); }));
+}
+$('#btn-montar').addEventListener('click', async e => {
+  const p = (ultimoEstado?.pendrives || []).find(x => x.unidade === pendriveSel); if (!p) return;
+  const teste = modoPendrive === 'teste';
+  if (await confirmar(`Montar o pendrive ${p.unidade} ${p.nome || ''}?`,
+    `Vai gravar o kit, os instaladores e a configuração como pendrive ${teste ? 'de TESTE (com a senha de teste)' : 'OFICIAL'}. Arquivos com o mesmo nome são substituídos; o resto do pendrive fica como está.`, 'Montar'))
+    acao('montarPendrive', { unidade: p.unidade, modo: modoPendrive }, e.currentTarget);
+});
+$('#btn-enviar-cfg').addEventListener('click', async e => {
+  if (await confirmar('Enviar a configuração ao notebook?', `Copia o config-local.json (tem senhas) para ${destino === 'pendrive' ? 'o pendrive plugado no notebook' : 'C:\\ConfiguradorLED'} do notebook conectado. O destino é o escolhido na aba Ações.`, 'Enviar'))
+    acao('enviarConfig', { destino }, e.target);
 });
 
 // ---------------- Linha do tempo das etapas ----------------
@@ -228,8 +296,10 @@ function desenharPainel(itens, conectado, ocupado, em) {
 }
 
 // ---------------- Estado geral ----------------
-let avisoUlt = 0, primeiro = true, conectadoAntes = null;
+let avisoUlt = 0, primeiro = true, conectadoAntes = null, ultimoEstado = null;
 function aplicar(e) {
+  ultimoEstado = e;
+  desenharPendrives(e.pendrives || [], (e.ocupado || []).includes('montar'));
   // Conexao
   const on = !!e.conectado;
   $('#pilula').className = 'pilula ' + (on ? 'on' : 'off');
@@ -304,6 +374,8 @@ window.addEventListener('load', () => {
 // ---------------- Modo demonstracao (abrir o index.html direto ou com #demo) ----------------
 let demoT = 0, demoLog = [], demoAv = [];
 function demoApi(caminho, corpo) {
+  if (corpo?.acao === 'lerConfig') return Promise.resolve({ ok: true, config: { pasta: 'C:\\…\\instaladores-locais', existe: true, wifiNome: 'GlobalLED-Oficina', prefixo: 'GLED-', hora: '00:30', anydeskDefinida: true, wifiSenhaDefinida: true, senhaTesteDefinida: true,
+    programas: [{ nome: 'AnyDesk', arquivo: 'AnyDesk.exe', mb: 5 }, { nome: 'LedVision', arquivo: 'LEDVISION_Setup_x64_9.6.49150.exe', mb: 210 }, { nome: 'NovaLCT', arquivo: 'NovaLCT V5.9.2.exe', mb: 160 }, { nome: 'LED Tool', arquivo: 'LEDToolSetupV2.5.1.6build261020_EN.exe', mb: 95 }, { nome: 'LEDBatchController', arquivo: '', mb: 0 }] } });
   if (corpo) return Promise.resolve({ ok: true, msg: `(demonstração) ${corpo.acao}` });
   demoT++;
   const base = ['=== MODO AUTOMATICO v3.8.0 - etapa Configurar ===', '10:41:02  [OK]   Wi-Fi conectado: GlobalLED-Oficina', '10:41:05         Instalando AnyDesk...',
@@ -321,7 +393,7 @@ function demoApi(caminho, corpo) {
       { item: 'LED Tool', ok: false, detalhe: 'LED Tool: 1 processo(s), nginx: 0, porta 9090: FECHADA' }, { item: 'Logon automatico', ok: true, detalhe: 'AutoAdminLogon=1 usuario=Global' },
       { item: 'Rede de teste', ok: null, detalhe: 'LIGADA (IP 192.168.50.2 em Ethernet 2)' }, { item: 'Programa: AnyDesk', ok: true, detalhe: 'OK 2 min' },
       { item: 'Programa: LedVision', ok: true, detalhe: 'OK 1 min' }, { item: 'Programa: NovaLCT', ok: false, detalhe: 'SEM INSTALADOR' }] : [],
-    painelEm: on ? '10:43:20' : '', ocupado: [],
+    painelEm: on ? '10:43:20' : '', ocupado: [], pendrives: [{ unidade: 'E:', nome: 'GLOBAL LED', totalGb: 57.3, livreGb: 41.2, modo: 'teste' }],
     log: { ger: 1, fim: demoLog.length, linhas: demoLog.slice(logGer === 1 ? logFim : 0) },
     avisos: demoAv,
   });
