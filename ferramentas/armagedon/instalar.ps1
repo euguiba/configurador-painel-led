@@ -38,7 +38,7 @@ New-Atalho (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Armagedon.lnk')
 New-Atalho (Join-Path ([Environment]::GetFolderPath('Programs')) 'Armagedon.lnk')
 Write-Host '  Atalho "Armagedon" criado na area de trabalho e no menu Iniciar.' -ForegroundColor Green
 Write-Host ''
-Write-Host '  Na primeira vez, abra a aba Ajustes e escolha o rede-teste.json' -ForegroundColor Gray
-Write-Host '  (ele NAO vem no pacote: fica so na pasta instaladores-locais).' -ForegroundColor Gray
+Write-Host '  Kit e instaladores sao achados sozinhos (GitHub e Downloads).' -ForegroundColor Gray
+Write-Host '  Na primeira vez, confira a aba Configuracoes (senhas nao vem no pacote).' -ForegroundColor Gray
 Write-Host ''
 Start-Process (Join-Path $env:WINDIR 'System32\wscript.exe') "`"$(Join-Path $destino 'Armagedon.vbs')`""

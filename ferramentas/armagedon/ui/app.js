@@ -126,7 +126,6 @@ let cfgAtual = null, pendriveSel = '', modoPendrive = 'oficial';
 async function carregarConfig() {
   const r = await api('/api/acao', { acao: 'lerConfig' });
   const c = r?.config; cfgAtual = c; if (!c) return;
-  $('#cfg-pasta').textContent = c.pasta || 'Nenhuma pasta escolhida (a instaladores-locais).';
   for (const i of form.querySelectorAll('input')) {
     i.classList.remove('mudou');
     if (i.type === 'password') { i.value = ''; i.placeholder = c[i.dataset.senha] ? '•••••••• definida (vazio = manter)' : 'não definida'; }
@@ -140,7 +139,7 @@ async function carregarConfig() {
   badge('#badge-cfg', falta.length ? 1 : 0);
   const progs = c.programas || [], ok = progs.filter(p => p.arquivo).length;
   $('#inst-tag').textContent = `${ok} de ${progs.length}`; $('#inst-tag').className = 'tag ' + (ok === progs.length && ok ? 'ok' : 'warn');
-  $('#lista-inst').innerHTML = progs.map(p => `<li><i class="ponto ${p.arquivo ? 'ok' : 'erro'}"></i>${esc(p.nome)}<small>${p.arquivo ? esc(p.arquivo) + ' · ' + p.mb + ' MB' : 'faltando'}</small></li>`).join('') || '<li class="nota">Escolha a pasta de configurações.</li>';
+  $('#lista-inst').innerHTML = progs.map(p => `<li><i class="ponto ${p.arquivo ? 'ok' : 'erro'}"></i>${esc(p.nome)}<small>${p.arquivo ? esc(p.arquivo) + ' · ' + p.mb + ' MB · ' + esc(p.origem) + ' · ' + esc(p.data) : 'não encontrei (coloque em Downloads)'}</small></li>`).join('');
 }
 function exemploNome() {
   const p = form.prefixo.value.trim().toUpperCase();
@@ -156,6 +155,7 @@ form.addEventListener('submit', async e => {
   if (r?.ok) carregarConfig();
 });
 $('#btn-recarregar-cfg').addEventListener('click', carregarConfig);
+$('#btn-procurar-inst').addEventListener('click', carregarConfig);
 $$('#modo-pendrive button').forEach(b => b.addEventListener('click', () => {
   $$('#modo-pendrive button').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo'); modoPendrive = b.dataset.m;
   $('#modo-nota').textContent = modoPendrive === 'teste'
@@ -335,8 +335,11 @@ function aplicar(e) {
   $('#pc-desc').textContent = pcOk ? `Servidor da rede do cabo no adaptador “${e.pc.adaptador}” (192.168.50.1).` : 'Falta: ' + (e.pc?.falta || []).join('; ') + '. Clique em Configurar este PC.';
   $('#aj-cred-tag').textContent = e.cred ? 'carregada' : 'faltando'; $('#aj-cred-tag').className = 'tag ' + (e.cred ? 'ok' : 'erro');
   $('#aj-cred').textContent = e.credArq || 'Nenhum arquivo escolhido.';
-  $('#aj-kit-tag').textContent = e.kit ? 'ok' : 'faltando'; $('#aj-kit-tag').className = 'tag ' + (e.kit ? 'ok' : 'warn');
-  $('#aj-kit').textContent = e.kit || 'Nenhuma pasta escolhida.';
+  const ki = e.kitInfo || {}, kitAt = (e.ocupado || []).includes('kit');
+  $('#aj-kit-tag').textContent = kitAt ? 'atualizando' : !e.kit ? 'faltando' : ki.versao ? 'v' + ki.versao : 'ok';
+  $('#aj-kit-tag').className = 'tag ' + (e.kit && !ki.erro ? 'ok' : 'warn');
+  $('#aj-kit').textContent = !e.kit ? 'Sem internet e sem cópia guardada.' : ki.fonte === 'github'
+    ? `GitHub${ki.quando ? ' · conferido ' + ki.quando : ''}${ki.erro ? ' · sem internet agora, usando a cópia' : ''}` : 'Cópia do projeto neste PC (GitHub ainda não respondeu)';
   badge('#badge-aj', (e.cred ? 0 : 1) + (pcOk ? 0 : 1));
   $('#versao').textContent = 'v' + e.versao;
 

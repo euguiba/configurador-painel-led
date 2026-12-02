@@ -239,8 +239,8 @@
             <div class="card">
               <div class="card-cab"><h3>Instaladores</h3><span class="tag" id="inst-tag">—</span></div>
               <ul class="lista-inst" id="lista-inst"></ul>
-              <code class="caminho" id="cfg-pasta">—</code>
-              <div class="botoes"><button class="btn" data-acao="escolherPastaConfig">Escolher pasta de configurações…</button><button class="btn" id="btn-enviar-cfg">Enviar config ao notebook</button></div>
+              <p class="nota">Automático: o Armagedon procura em Downloads, Área de trabalho e instaladores-locais e usa a versão mais nova de cada programa. Baixou uma versão nova? É só deixar em Downloads.</p>
+              <div class="botoes"><button class="btn" id="btn-procurar-inst">Procurar de novo</button><button class="btn" id="btn-enviar-cfg">Enviar config ao notebook</button></div>
             </div>
           </div>
         </div>
@@ -261,10 +261,10 @@
             <div class="botoes"><button class="btn" data-acao="escolherSenha">Escolher rede-teste.json…</button></div>
           </div>
           <div class="card">
-            <div class="card-cab"><h3>Pasta do kit</h3><span class="tag" id="aj-kit-tag">—</span></div>
-            <p class="nota">De onde saem os scripts enviados ao notebook. Na janela, escolha o ConfiguradorPainelLED.ps1: a pasta dele vira a pasta do kit.</p>
+            <div class="card-cab"><h3>Kit</h3><span class="tag" id="aj-kit-tag">—</span></div>
+            <p class="nota">Automático: vem sempre o mais novo do GitHub (ao abrir e a cada pendrive montado). Sem internet, usa a última cópia guardada.</p>
             <code class="caminho" id="aj-kit">—</code>
-            <div class="botoes"><button class="btn" data-acao="escolherKit">Escolher pasta do kit…</button></div>
+            <div class="botoes"><button class="btn" data-acao="atualizarKit">Atualizar agora</button></div>
           </div>
           <div class="card sobre">
             <img src="assets/armagedon.png" alt="Armagedon" class="sobre-nome">
