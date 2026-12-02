@@ -48,11 +48,16 @@
     </div>
     <nav id="nav">
       <span class="nav-indicador"></span>
-      <button data-aba="central" class="ativo"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Central</span></button>
-      <button data-aba="instalacao"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h7"/></svg><span>Instalação ao vivo</span><b id="badge-log" class="badge"></b></button>
-      <button data-aba="verificacao"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></svg><span>Verificação</span><b id="badge-ver" class="badge"></b></button>
-      <button data-aba="acoes"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Ações</span></button>
-      <button data-aba="configuracoes"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Configurações</span><b id="badge-cfg" class="badge alerta"></b></button>
+      <button data-aba="inicio" class="ativo"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Ferramentas</span></button>
+      <div class="nav-grupo" id="nav-grupo"></div>
+      <button data-aba="central" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Central</span></button>
+      <button data-aba="instalacao" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h7"/></svg><span>Instalação ao vivo</span><b id="badge-log" class="badge"></b></button>
+      <button data-aba="verificacao" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></svg><span>Verificação</span><b id="badge-ver" class="badge"></b></button>
+      <button data-aba="acoes" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Ações</span></button>
+      <button data-aba="configuracoes" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Configurações</span><b id="badge-cfg" class="badge alerta"></b></button>
+      <button data-aba="simulador" data-ferr="simulador"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 4v12M15 4v12M3 10h18M8 20h8M12 16v4"/></svg><span>Simulador</span></button>
+      <button data-aba="catalogo" data-ferr="simulador"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/><circle cx="18" cy="19" r="2"/></svg><span>Catálogo</span></button>
+      <i class="nav-sep"></i>
       <button data-aba="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>Ajustes</span><b id="badge-aj" class="badge alerta"></b></button>
     </nav>
     <div class="lateral-pe">
@@ -64,16 +69,35 @@
   <main>
     <header class="topo">
       <div>
-        <h1 id="titulo">Central</h1>
-        <p id="subtitulo">Visão geral do notebook ligado pelo cabo</p>
+        <h1 id="titulo">Ferramentas</h1>
+        <p id="subtitulo">Escolha o que vamos fazer agora</p>
       </div>
       <div id="pilula" class="pilula off"><i></i><span>Procurando o notebook…</span></div>
     </header>
 
     <div id="paginas">
 
+      <!-- FERRAMENTAS -->
+      <section class="pagina ativa" data-pagina="inicio">
+        <div class="ferramentas">
+          <button class="ferr" data-abre="central">
+            <span class="ferr-ico"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="10" rx="1.5"/><path d="M2 19h20"/></svg></span>
+            <b>Configurar notebooks</b><p>Rede do cabo, instalação ao vivo, verificação, ações e pendrive.</p>
+            <small id="ferr-note-status">—</small>
+          </button>
+          <button class="ferr" data-abre="simulador">
+            <span class="ferr-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 4v12M15 4v12M3 10h18M8 20h8M12 16v4"/></svg></span>
+            <b>Simulador de painel</b><p>Gabinetes, resolução, processadora no limite, consumo, disjuntores e cabos.</p>
+            <small>Hikvision 2,5 · NovaStar</small>
+          </button>
+          <div class="ferr breve">
+            <span class="ferr-ico"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+            <b>Próxima ferramenta</b><p>Espaço reservado para o que vier.</p>
+          </div>
+        </div>
+      </section>
       <!-- CENTRAL -->
-      <section class="pagina ativa" data-pagina="central">
+      <section class="pagina" data-pagina="central">
         <div class="grade-central">
           <div class="card heroi" id="heroi">
             <div class="radar"><span></span><span></span><span></span>
@@ -246,6 +270,62 @@
         </div>
       </section>
 
+      <!-- SIMULADOR -->
+      <section class="pagina" data-pagina="simulador">
+        <div class="sim">
+          <div class="coluna">
+            <div class="card">
+              <div class="card-cab"><h3>Painel</h3><span class="tag" id="sim-gab-nome">—</span></div>
+              <div class="segmento" id="sim-modo"><button data-m="medida" class="ativo">Por medida</button><button data-m="gabinetes">Por gabinetes</button></div>
+              <form class="form sim-form" id="sim-form" onsubmit="return false">
+                <label class="campo so-medida">Largura desejada (m)<input name="largura" type="number" step="0.01" min="0.3" value="3.2"></label>
+                <label class="campo so-medida">Altura desejada (m)<input name="altura" type="number" step="0.01" min="0.3" value="1.92"></label>
+                <label class="campo so-gab">Gabinetes na horizontal<input name="cols" type="number" min="1" max="200" value="5"></label>
+                <label class="campo so-gab">Gabinetes na vertical<input name="rows" type="number" min="1" max="200" value="4"></label>
+                <label class="campo">Frequência (Hz)<select name="hz"><option>60</option><option>50</option><option>40</option><option>30</option></select></label>
+                <label class="campo">Profundidade de cor<select name="bits"><option value="8">8 bits</option><option value="10">10 bits</option></select></label>
+                <label class="campo">Brilho (%)<input name="brilho" type="number" min="10" max="100" step="5" value="100"></label>
+                <label class="campo">Rede elétrica<select name="rede"><option value="fn">220V fase + neutro + terra</option><option value="ff">220V fase + fase (rede 127/220)</option></select></label>
+                <label class="campo">Disjuntor por circuito (A)<select name="disj"><option>10</option><option selected>16</option><option>20</option><option>25</option><option>32</option></select></label>
+              </form>
+              <div id="sim-ajuste" class="sim-ajuste"></div>
+            </div>
+            <div class="card">
+              <div class="card-cab"><h3>Processadora</h3><span class="tag" id="sim-proc-tag">—</span></div>
+              <div id="sim-proc"></div>
+            </div>
+          </div>
+          <div class="coluna">
+            <div class="card sim-desenho-card">
+              <div class="card-cab"><h3>Mapa do painel</h3>
+                <div class="segmento mini" id="sim-camada"><button data-c="rede" class="ativo">Cabos de rede</button><button data-c="energia">Energia</button></div></div>
+              <div id="sim-desenho"></div>
+              <div class="sim-legenda" id="sim-legenda"></div>
+            </div>
+            <div class="sim-numeros" id="sim-numeros"></div>
+            <div class="card">
+              <div class="card-cab"><h3>Lista de material</h3><button class="btn-texto" id="sim-copiar">Copiar resumo</button></div>
+              <ul class="lista-inst" id="sim-material"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CATALOGO -->
+      <section class="pagina" data-pagina="catalogo">
+        <div class="grade-cfg">
+          <div class="card">
+            <div class="card-cab"><h3>Gabinete</h3><span class="tag laranja">Hikvision</span></div>
+            <p class="nota">Valores usados pelo simulador. O consumo sai da fonte (5V × corrente) dividido pela eficiência.</p>
+            <div class="form" id="cat-gab"></div>
+          </div>
+          <div class="card">
+            <div class="card-cab"><h3>Processadoras</h3><button class="btn-texto" id="cat-restaurar">Restaurar padrão</button></div>
+            <p class="nota">O simulador tenta da primeira para a última e fica com a primeira que der conta. Arraste a ordem pelas setas; desmarque as que vocês não têm.</p>
+            <div id="cat-proc"></div>
+          </div>
+        </div>
+      </section>
       <!-- AJUSTES -->
       <section class="pagina" data-pagina="ajustes">
         <div class="grade-acoes">
@@ -288,5 +368,6 @@
 </div>
 
 <script src="app.js"></script>
+<script src="simulador.js"></script>
 </body>
 </html>
