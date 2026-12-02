@@ -375,3 +375,10 @@ button.ferr:hover .ferr-ico { transform: rotate(-8deg) scale(1.08); }
 @media (max-width: 1250px) { .sim { grid-template-columns: 1fr; } .sim-numeros { grid-template-columns: repeat(2, 1fr); } }
 .sim-form .campo, .sim-form .campo input, .sim-form .campo select { min-width: 0; width: 100%; }
 .sim .card { min-width: 0; }
+.sim-cont { text-anchor: middle; dominant-baseline: hanging; font-weight: 600; font-family: "General Sans", sans-serif; paint-order: stroke; stroke: #101720; stroke-width: 2px; }
+.sim-svg.editando g[data-c] { cursor: crosshair; }
+.sim-svg.editando g[data-c]:hover rect { fill-opacity: .35; stroke-opacity: 1; }
+.sim-svg.editando { touch-action: none; }
+.sim-falta { color: var(--warn); font-size: 12.5px; } .sim-okt { color: var(--ok); }
+#sim-avisocabo:empty { display: none; } #sim-avisocabo { margin-top: 6px; }
+.btn[hidden], .btn-texto[hidden] { display: none; }

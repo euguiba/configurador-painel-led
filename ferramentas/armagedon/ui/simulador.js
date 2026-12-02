@@ -43,10 +43,10 @@ function dadosGab() {
 const capPorta = (hz, bits) => Math.floor(PORTA_BASE * 60 / hz / (bits == 10 ? 2 : 1));
 function capTotal(p, hz, bits) { return p.fixo ? p.total * 1e6 / (bits == 10 ? 2 : 1) : p.total * 1e6 * 60 / hz / (bits == 10 ? 2 : 1); }
 
-function avaliar(p, cols, rows, g, hz, bits) {
+function avaliar(p, cols, rows, g, hz, bits, portasFix) {
   const porPorta = Math.floor(capPorta(hz, bits) / g.px);
   const N = cols * rows, pxL = cols * g.pxL, pxA = rows * g.pxA;
-  const portas = porPorta ? Math.ceil(N / porPorta) : Infinity;
+  const portas = portasFix || (porPorta ? Math.ceil(N / porPorta) : Infinity);
   const tot = capTotal(p, hz, bits);
   const motivos = [];
   if (portas > p.portas) motivos.push(`precisa de ${portas} portas, tem ${p.portas}`);
@@ -75,8 +75,27 @@ function calcular(f) {
     cols = Math.min(200, Math.max(1, Math.round(+f.cols || 1))); rows = Math.min(200, Math.max(1, Math.round(+f.rows || 1)));
   }
   const N = cols * rows, hz = +f.hz, bits = +f.bits, brilho = Math.min(100, Math.max(10, +f.brilho || 100)) / 100;
+  const porPorta = Math.floor(capPorta(hz, bits) / g.px);
+  const iGab = g.entrada / (TENSAO * FP);   // energia: pelo maximo da fonte (o brilho pode subir depois)
+  const porCircuito = Math.max(1, Math.floor(f.disj * USO_DISJ / iGab));
+  const porCorrente = Math.max(1, Math.min(porCircuito, Math.floor(LIMITE_C13 * USO_DISJ / iGab)));
+  // Cabos: automatico (uniforme) ou desenhados a mao
+  const chave = `${cols}x${rows}`;
+  const man = desenhos[chave] || {};
+  const autoRede = distribuir(cols, rows, porPorta), autoEnergia = distribuir(cols, rows, porCorrente);
+  const usar = (lista, lim) => lista && lista.length && lista.every(c => c.length <= lim) ? lista : null;
+  const redeMan = usar(man.rede, porPorta), energiaMan = usar(man.energia, porCorrente);
+  const rede = redeMan || autoRede, correntesL = energiaMan || autoEnergia;
+  const faltaRede = redeMan ? N - redeMan.flat().length : 0, faltaEnergia = energiaMan ? N - energiaMan.flat().length : 0;
+  const portasUsadas = rede.length + (faltaRede && porPorta ? Math.ceil(faltaRede / porPorta) : 0);
+  // Correntes de forca agrupadas em disjuntores, sem passar do limite de cada um
+  const circuitoDaCorrente = []; let circuitos = 0, soma = Infinity;
+  for (const c of correntesL) { if (soma + c.length > porCircuito) { circuitos++; soma = 0; } soma += c.length; circuitoDaCorrente.push(circuitos - 1); }
+  if (faltaEnergia) circuitos += Math.ceil(faltaEnergia / porCircuito);
+  const correntes = correntesL.length + (faltaEnergia ? Math.ceil(faltaEnergia / porCorrente) : 0);
+  // Processadora (com a quantidade de cabos de rede de verdade)
   const ativos = cat.procs.filter(p => p.ativo);
-  const aval = ativos.map(p => avaliar(p, cols, rows, g, hz, bits));
+  const aval = ativos.map(p => avaliar(p, cols, rows, g, hz, bits, portasUsadas));
   const esc1 = aval.find(a => a.ok) || null;
   // Da pra usar uma menor baixando a frequencia?
   let sugestao = null;
@@ -87,61 +106,136 @@ function calcular(f) {
       if (a.ok) { sugestao = { ...a, hz: hz2 }; break; }
     }
     if (sugestao) break;
-  }
-  // Rede: caminho em serpentina por colunas, porPorta gabinetes por cabo
-  const porPorta = Math.floor(capPorta(hz, bits) / g.px);
-  const ordem = [];
-  for (let c = 0; c < cols; c++) for (let i = 0; i < rows; i++) ordem.push([c, c % 2 ? rows - 1 - i : i]);
-  const portaDe = ordem.map((_, i) => porPorta ? Math.floor(i / porPorta) : 0);
-  const portasUsadas = porPorta ? Math.ceil(N / porPorta) : 0;
-  // Energia: dimensiona pelo maximo da fonte (o brilho pode subir depois)
-  const iGab = g.entrada / (TENSAO * FP);
-  const porCircuito = Math.max(1, Math.floor(f.disj * USO_DISJ / iGab));
-  const porCorrente = Math.max(1, Math.min(porCircuito, Math.floor(LIMITE_C13 * USO_DISJ / iGab)));
-  const circuitoDe = ordem.map((_, i) => Math.floor(i / porCircuito));
-  const circuitos = Math.ceil(N / porCircuito);
-  let correntes = 0; const correnteDe = [];
-  for (let c = 0; c < circuitos; c++) { const qtd = Math.min(porCircuito, N - c * porCircuito); for (let k = 0; k < qtd; k++) correnteDe.push(correntes + Math.floor(k / porCorrente)); correntes += Math.ceil(qtd / porCorrente); }
-  const pMax = N * g.entrada * brilho, pMed = pMax * g.medioPct / 100, pDim = N * g.entrada;
-  return { g, cols, rows, N, hz, bits, brilho, aviso, aval, esc: esc1, sugestao, porPorta, ordem, portaDe, portasUsadas,
-           iGab, porCircuito, porCorrente, circuitos, circuitoDe, correntes, correnteDe, pMax, pMed, pDim,
+  }  const pMax = N * g.entrada * brilho, pMed = pMax * g.medioPct / 100, pDim = N * g.entrada;
+  return { g, cols, rows, N, hz, bits, brilho, aviso, aval, esc: esc1, sugestao, porPorta, portasUsadas, chave,
+           cabosRede: rede, correntesL, circuitoDaCorrente, manualRede: !!redeMan, manualEnergia: !!energiaMan, faltaRede, faltaEnergia,
+           iGab, porCircuito, porCorrente, circuitos, correntes, pMax, pMed, pDim,
            iTotal: pDim / (TENSAO * FP), rede: f.rede, disj: +f.disj,
            pxL: cols * g.pxL, pxA: rows * g.pxA, mL: cols * g.larguraMm / 1000, mA: rows * g.alturaMm / 1000 };
+}
+
+// ---------------- Distribuicao uniforme ----------------
+// Mesma quantidade de gabinetes em cada cabo, de preferencia em colunas (ou
+// linhas) inteiras, sem nunca usar mais cabos que o minimo necessario.
+function distribuir(cols, rows, lim) {
+  const N = cols * rows;
+  if (lim < 1) { const r = []; for (let c = 0; c < cols; c++) for (let l = 0; l < rows; l++) r.push([[c, l]]); return r; }
+  const minimo = Math.ceil(N / lim);
+  const partes = (total, k) => { const b = Math.floor(total / k), x = total % k; return Array.from({ length: k }, (_, i) => b + (i < x ? 1 : 0)); };
+  if (rows <= lim && Math.ceil(cols / Math.floor(lim / rows)) === minimo) {
+    let c0 = 0;
+    return partes(cols, minimo).map(q => { const cabo = []; for (let c = c0; c < c0 + q; c++) for (let i = 0; i < rows; i++) cabo.push([c, (c - c0) % 2 ? rows - 1 - i : i]); c0 += q; return cabo; });
+  }
+  if (cols <= lim && Math.ceil(rows / Math.floor(lim / cols)) === minimo) {
+    let l0 = 0;
+    return partes(rows, minimo).map(q => { const cabo = []; for (let l = l0; l < l0 + q; l++) for (let i = 0; i < cols; i++) cabo.push([(l - l0) % 2 ? cols - 1 - i : i, l]); l0 += q; return cabo; });
+  }
+  const ordem = [];
+  for (let c = 0; c < cols; c++) for (let i = 0; i < rows; i++) ordem.push([c, c % 2 ? rows - 1 - i : i]);
+  let k = 0; return partes(N, minimo).map(q => ordem.slice(k, k += q));
+}
+
+// ---------------- Cabos desenhados a mao ----------------
+let desenhos = {}; try { desenhos = JSON.parse(localStorage.getItem('arm-sim-cabos')) || {}; } catch { }
+const salvarDesenhos = () => localStorage.setItem('arm-sim-cabos', JSON.stringify(desenhos));
+let editando = false, caboAtual = 0, arrastando = false;
+function listaManual(r, criar) {
+  const d = desenhos[r.chave] || (criar ? (desenhos[r.chave] = {}) : null);
+  if (!d) return null;
+  if (!d[camada] && criar) d[camada] = [];
+  return d[camada] || null;
+}
+const limite = r => camada === 'rede' ? r.porPorta : r.porCorrente;
+const vizinho = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+function tocar(c, l, inicio) {
+  const r = ultimo, lista = listaManual(r, true), lim = limite(r);
+  const dono = lista.findIndex(cb => cb.some(p => p[0] === c && p[1] === l));
+  if (dono >= 0) {
+    if (!inicio) return;
+    const cb = lista[dono], ult = cb[cb.length - 1];
+    if (ult[0] === c && ult[1] === l) { cb.pop(); if (!cb.length) lista.splice(dono, 1); caboAtual = Math.max(0, Math.min(dono, lista.length - 1)); }
+    else caboAtual = dono;
+  } else {
+    let cb = lista[caboAtual];
+    const cabe = cb && cb.length < lim && (!cb.length || vizinho(cb[cb.length - 1], [c, l]));
+    if (!cabe) {
+      if (!inicio && cb && cb.length < lim) return;          // arrastando para longe: ignora
+      lista.push(cb = []); caboAtual = lista.length - 1;
+    }
+    cb.push([c, l]);
+  }
+  salvarDesenhos(); atualizar();
 }
 
 // ---------------- Desenho ----------------
 let camada = 'rede';
 function desenhar(r) {
   const W = 64, H = 48, g = r.g, larg = r.cols * W, alt = r.rows * H;
-  const grupo = camada === 'rede' ? r.portaDe : r.correnteDe;
-  const cor = i => CORES[grupo[i] % CORES.length];
-  const pos = new Map(r.ordem.map((o, i) => [o.join(), i]));
-  let s = `<svg viewBox="-6 -6 ${larg + 12} ${alt + 12}" class="sim-svg" preserveAspectRatio="xMidYMid meet">`;
+  const manual = camada === 'rede' ? r.manualRede : r.manualEnergia;
+  const cabos = editando ? (listaManual(r, false) || []) : (camada === 'rede' ? r.cabosRede : r.correntesL);
+  const dono = new Map(); cabos.forEach((cb, k) => cb.forEach(p => dono.set(p.join(), k)));
+  const lim = limite(r);
+  let s = `<svg viewBox="-6 -6 ${larg + 12} ${alt + 12}" class="sim-svg ${editando ? 'editando' : ''}" preserveAspectRatio="xMidYMid meet">`;
   for (let c = 0; c < r.cols; c++) for (let l = 0; l < r.rows; l++) {
-    const i = pos.get(`${c},${l}`), x = c * W, y = l * H;
-    s += `<g><rect x="${x + 1}" y="${y + 1}" width="${W - 2}" height="${H - 2}" rx="2" fill="${cor(i)}" fill-opacity=".16" stroke="${cor(i)}" stroke-opacity=".55" stroke-width=".8"/>`;
+    const k = dono.get(`${c},${l}`), x = c * W, y = l * H, cor = k === undefined ? '#A9AFAF' : CORES[k % CORES.length];
+    s += `<g data-c="${c}" data-l="${l}"><rect x="${x + 1}" y="${y + 1}" width="${W - 2}" height="${H - 2}" rx="2" fill="${cor}" fill-opacity="${k === undefined ? .04 : .16}" stroke="${cor}" stroke-opacity="${k === undefined ? .3 : .55}" stroke-width=".8" ${k === undefined ? 'stroke-dasharray="3 2"' : ''}/>`;
     for (let m = 1; m < g.modH; m++) s += `<line x1="${x + m * W / g.modH}" y1="${y + 3}" x2="${x + m * W / g.modH}" y2="${y + H - 3}" stroke="#A9AFAF" stroke-opacity=".14" stroke-width=".5"/>`;
     for (let m = 1; m < g.modV; m++) s += `<line x1="${x + 3}" y1="${y + m * H / g.modV}" x2="${x + W - 3}" y2="${y + m * H / g.modV}" stroke="#A9AFAF" stroke-opacity=".14" stroke-width=".5"/>`;
     s += '</g>';
   }
-  // Caminho de cada grupo (porta de rede ou corrente de energia)
-  const grupos = new Map();
-  r.ordem.forEach((o, i) => { const k = grupo[i]; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(o); });
   const raio = Math.max(5, Math.min(9, larg / 60));
-  for (const [k, pts] of grupos) {
-    const c = CORES[k % CORES.length];
+  cabos.forEach((pts, k) => {
+    if (!pts.length) return;
+    const c = CORES[k % CORES.length], cheio = pts.length >= lim;
     const d = pts.map(([cx, cy], j) => `${j ? 'L' : 'M'}${cx * W + W / 2} ${cy * H + H / 2}`).join(' ');
-    s += `<path d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" class="sim-fio"/>`;
-    const [x0, y0] = pts[0];
-    s += `<circle cx="${x0 * W + W / 2}" cy="${y0 * H + H / 2}" r="${raio}" fill="${c}"/><text x="${x0 * W + W / 2}" y="${y0 * H + H / 2}" class="sim-num" font-size="${raio * 1.1}">${camada === 'rede' ? k + 1 : 'C' + (r.circuitoDe[r.ordem.findIndex(o => o === pts[0])] + 1)}</text>`;
-  }
+    s += `<path d="${d}" fill="none" stroke="${c}" stroke-width="${editando && k === caboAtual ? 3 : 2}" stroke-linejoin="round" class="sim-fio"/>`;
+    const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+    const rot = camada === 'rede' ? k + 1 : `C${(r.circuitoDaCorrente[k] ?? 0) + 1}`;
+    s += `<circle cx="${x0 * W + W / 2}" cy="${y0 * H + H / 2}" r="${raio}" fill="${c}"/><text x="${x0 * W + W / 2}" y="${y0 * H + H / 2}" class="sim-num" font-size="${raio * 1.1}">${rot}</text>`;
+    if (pts.length > 1) s += `<circle cx="${x1 * W + W / 2}" cy="${y1 * H + H / 2}" r="${raio * .45}" fill="none" stroke="${c}" stroke-width="1.5"/>`;
+    s += `<text x="${x0 * W + W / 2}" y="${y0 * H + H / 2 + raio + 6}" class="sim-cont" font-size="${raio * .9}" fill="${cheio ? '#FFC145' : c}">${pts.length}/${lim}</text>`;
+  });
   s += '</svg>';
   $('#sim-desenho').innerHTML = s;
-  $('#sim-legenda').innerHTML = camada === 'rede'
-    ? `Cada cor é um cabo saindo de uma porta da processadora (até ${r.porPorta} gabinetes por cabo). O número marca o primeiro gabinete.`
-    : `Cada cor é uma corrente de cabos de força (até ${r.porCorrente} gabinetes, limite de ${LIMITE_C13}A do C13). C1, C2… = disjuntor.`;
+  const sobra = r.N - cabos.flat().length;
+  const tipo = camada === 'rede' ? `cabo de rede (até ${r.porPorta} gabinetes por porta)` : `corrente de força (até ${r.porCorrente} gabinetes, ${LIMITE_C13}A do C13; C1, C2… = disjuntor)`;
+  const tamanhos = cabos.map(c => c.length), unif = tamanhos.length && Math.max(...tamanhos) - Math.min(...tamanhos) <= 1;
+  $('#sim-legenda').innerHTML = editando
+    ? `<b>Desenhando:</b> clique num gabinete e arraste pelos vizinhos. Ao chegar em ${lim} o próximo cabo começa sozinho. Clique no fim de um cabo para desfazer o último gabinete.` +
+      (sobra ? ` <span class="sim-falta">${sobra} gabinete(s) sem cabo.</span>` : ' <span class="sim-okt">Todos os gabinetes ligados.</span>')
+    : `Cada cor é um ${tipo}. ${manual ? 'Desenho seu.' : unif ? 'Distribuição uniforme automática.' : 'Distribuição automática.'} ` +
+      `${tamanhos.length} cabo(s): ${[...new Set(tamanhos)].sort((a, b) => b - a).map(x => `${tamanhos.filter(y => y === x).length}×${x}`).join(' + ')} gabinetes.`;
+  const dm = desenhos[r.chave]?.[camada];
+  $('#sim-avisocabo').textContent = dm?.length && !manual ? 'Seu desenho passou do limite com essa frequência/disjuntor: usando o automático até você ajustar.' : '';
+  $('#sim-editar').textContent = editando ? 'Concluir' : 'Desenhar cabos';
+  $('#sim-editar').classList.toggle('primario', editando);
+  $$('.sim-so-edicao').forEach(b => b.hidden = !editando);
+  $('#sim-auto').hidden = !dm;
 }
-
+function ligarDesenho() {
+  const alvo = e => e.target.closest('#sim-desenho g[data-c]');
+  $('#sim-desenho').addEventListener('pointerdown', e => {
+    if (!editando) return; const g = alvo(e); if (!g) return;
+    arrastando = true; e.preventDefault(); tocar(+g.dataset.c, +g.dataset.l, true);
+  });
+  $('#sim-desenho').addEventListener('pointerover', e => {
+    if (!editando || !arrastando) return; const g = alvo(e); if (g) tocar(+g.dataset.c, +g.dataset.l, false);
+  });
+  window.addEventListener('pointerup', () => arrastando = false);
+  $('#sim-editar').addEventListener('click', () => {
+    editando = !editando;
+    if (editando && !listaManual(ultimo, false)?.length) {
+      // comeca do automatico para so ajustar o que quiser
+      listaManual(ultimo, true).push(...structuredClone(camada === 'rede' ? ultimo.cabosRede : ultimo.correntesL)); salvarDesenhos();
+    }
+    caboAtual = Math.max(0, (listaManual(ultimo, false)?.length || 1) - 1); atualizar();
+  });
+  $('#sim-novo').addEventListener('click', () => { const l = listaManual(ultimo, true); if (l[l.length - 1]?.length !== 0) l.push([]); caboAtual = l.length - 1; desenhar(ultimo); });
+  $('#sim-limpar').addEventListener('click', () => { listaManual(ultimo, true).length = 0; caboAtual = 0; salvarDesenhos(); atualizar(); });
+  $('#sim-auto').addEventListener('click', () => {
+    const d = desenhos[ultimo.chave]; if (d) delete d[camada]; editando = false; salvarDesenhos(); atualizar();
+  });
+}
 // ---------------- Tela ----------------
 const form = () => $('#sim-form');
 let modo = 'medida', ultimo = null;
@@ -260,12 +354,12 @@ function ligar() {
     modo = b.dataset.m; aplicarModo(); localStorage.setItem('arm-sim', JSON.stringify(lerForm())); atualizar();
   }));
   $$('#sim-camada button').forEach(b => b.addEventListener('click', () => {
-    camada = b.dataset.c; $$('#sim-camada button').forEach(x => x.classList.toggle('ativo', x === b)); desenhar(ultimo);
+    camada = b.dataset.c; $$('#sim-camada button').forEach(x => x.classList.toggle('ativo', x === b)); editando = false; desenhar(ultimo);
   }));
   $('#sim-copiar').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(resumo()); window.toast?.('Resumo copiado.', 'ok'); } catch { window.toast?.('Não consegui copiar.', 'erro'); }
   });
-  ligarCatalogo();
+  ligarCatalogo(); ligarDesenho();
 }
 
 let pronto = false;
