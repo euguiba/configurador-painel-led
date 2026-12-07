@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Armagedon · Global LED</title>
 <link rel="icon" href="assets/icone.png">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=5">
 </head>
 <body>
 
@@ -56,6 +56,7 @@
       <button data-aba="acoes" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>Ações</span></button>
       <button data-aba="configuracoes" data-ferr="notebooks"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Configurações</span><b id="badge-cfg" class="badge alerta"></b></button>
       <button data-aba="simulador" data-ferr="simulador"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 4v12M15 4v12M3 10h18M8 20h8M12 16v4"/></svg><span>Simulador</span></button>
+      <button data-aba="projeto" data-ferr="simulador"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="5" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="3" y="10" width="8" height="5" rx="1"/><path d="M13 12.5h8M17 10v5M5 19h14"/></svg><span>Projeto livre</span></button>
       <button data-aba="catalogo" data-ferr="simulador"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/><circle cx="18" cy="19" r="2"/></svg><span>Catálogo</span></button>
       <i class="nav-sep"></i>
       <button data-aba="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>Ajustes</span><b id="badge-aj" class="badge alerta"></b></button>
@@ -87,7 +88,7 @@
           </button>
           <button class="ferr" data-abre="simulador">
             <span class="ferr-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 4v12M15 4v12M3 10h18M8 20h8M12 16v4"/></svg></span>
-            <b>Simulador de painel</b><p>Gabinetes, resolução, processadora no limite, consumo, disjuntores e cabos.</p>
+            <b>Simulador de painel</b><p>Gabinetes ou módulos soltos, receivings, fontes, flats, cabos, processadora no limite e consumo.</p>
             <small>Hikvision 2,5 · NovaStar</small>
           </button>
           <div class="ferr breve">
@@ -326,6 +327,52 @@
         </div>
       </section>
 
+      <!-- PROJETO LIVRE -->
+      <section class="pagina" data-pagina="projeto">
+        <div class="pj">
+          <div class="coluna">
+            <div class="card">
+              <div class="card-cab"><h3>Parede</h3><button class="btn-texto" id="pj-auto">Redistribuir</button></div>
+              <div class="sim-passos">
+                <div class="passador mini"><small>Colunas de módulos</small><button type="button" data-pjpasso="cols" data-d="-1">−</button><b id="pj-cols">8</b><button type="button" data-pjpasso="cols" data-d="1">+</button></div>
+                <div class="passador mini"><small>Linhas de módulos</small><button type="button" data-pjpasso="rows" data-d="-1">−</button><b id="pj-rows">9</b><button type="button" data-pjpasso="rows" data-d="1">+</button></div>
+              </div>
+              <div class="botoes"><button class="btn" id="pj-encher">Preencher tudo</button><button class="btn" id="pj-limpar">Esvaziar</button></div>
+              <form class="form sim-form" id="pj-form" onsubmit="return false">
+                <label class="campo">Módulo<select name="modelo"><option value="P4">P4 · 320×160 · 80×40 px</option><option value="P2.5">P2,5 · 320×160 · 128×64 px</option></select></label>
+                <label class="campo">Receiving<select name="rc"><option>MRV416-N</option><option>MRV412-N</option></select></label>
+                <label class="campo">Módulos por receiving<input name="modsRC" type="number" min="1" max="48" value="6"></label>
+                <label class="campo">Módulos por fonte<input name="modsFonte" type="number" min="1" max="24" value="6"></label>
+                <label class="campo">Fontes por circuito (máx.)<input name="fontesCirc" type="number" min="1" max="30" value="8"></label>
+                <label class="campo">Disjuntor<select name="disj"><option value="16">16A</option><option value="20" selected>20A</option><option value="25">25A</option><option value="32">32A</option></select></label>
+              </form>
+            </div>
+            <div class="card">
+              <div class="card-cab"><h3>Selecionado</h3></div>
+              <p class="nota" id="pj-sel"></p>
+            </div>
+            <div class="card">
+              <div class="card-cab"><h3>Avisos</h3></div>
+              <ul class="lista-inst" id="pj-alertas"></ul>
+            </div>
+          </div>
+          <div class="coluna">
+            <div class="card">
+              <div class="card-cab">
+                <div class="segmento mini" id="pj-ferramenta"><button data-f="modulos" class="ativo">Montar módulos</button><button data-f="rc">Receivings</button><button data-f="fonte">Fontes</button></div>
+                <div class="pj-camadas" id="pj-camadas"><button data-c="rc">Receivings</button><button data-c="flat">Flats</button><button data-c="fonte">Fontes</button><button data-c="dc">DC</button><button data-c="ac">AC</button><button data-c="rede">Rede</button></div>
+              </div>
+              <div id="pj-desenho"></div>
+              <div class="pj-legenda"><span><i style="background:#3DDC97"></i>flat 25 cm</span><span><i style="background:#FFC145"></i>flat 40 cm</span><span><i style="background:#FF9F5A"></i>flat 80 cm</span><span><i style="background:#6EA8FF"></i>DC 55 cm</span><span><i style="background:#C77DFF"></i>DC 1,5 m</span><span><i style="background:#FF4D5E"></i>longo demais</span><span>Vista de frente</span></div>
+            </div>
+            <div class="sim-numeros" id="pj-numeros"></div>
+            <div class="card">
+              <div class="card-cab"><h3>Lista de material</h3></div>
+              <ul class="lista-inst" id="pj-material"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
       <!-- CATALOGO -->
       <section class="pagina" data-pagina="catalogo">
         <div class="grade-cfg">
@@ -382,7 +429,8 @@
   </div>
 </div>
 
-<script src="app.js"></script>
-<script src="simulador.js"></script>
+<script src="app.js?v=5"></script>
+<script src="simulador.js?v=5"></script>
+<script src="projeto.js?v=5"></script>
 </body>
 </html>

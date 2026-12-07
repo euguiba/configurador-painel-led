@@ -400,3 +400,26 @@ button.ferr:hover .ferr-ico { transform: rotate(-8deg) scale(1.08); }
 .sim-linha small { font-size: 12.5px; color: var(--cinza); font-weight: 500; }
 .sim-eletrica { grid-template-columns: 1.4fr 1fr 1fr; margin-top: 12px; }
 .sim-ajuste .sim-caixa { margin-top: 12px; }
+
+/* ---------- Projeto livre ---------- */
+.pj { display: grid; grid-template-columns: 330px 1fr; gap: 18px; align-items: start; }
+.pj .card { min-width: 0; }
+.passador.mini { grid-template-rows: auto 42px; grid-template-columns: 40px 1fr 40px; }
+.passador.mini b { display: grid; place-items: center; font-size: 22px; font-weight: 600; background: rgba(9,13,19,.55); border: 1px solid var(--linha); border-radius: 12px; }
+.pj .sim-form { grid-template-columns: 1fr 1fr; margin-top: 16px; }
+.pj-camadas { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.pj-camadas button { padding: 5px 10px; border-radius: 20px; font-size: 12px; border: 1px solid var(--linha); color: var(--apagado); transition: all .2s; }
+.pj-camadas button.ativo { color: #fff; border-color: rgba(247,81,5,.6); background: rgba(247,81,5,.15); }
+#pj-desenho { height: min(62vh, 640px); background: rgba(9,13,19,.55); border-radius: 12px; display: grid; place-items: center; overflow: hidden; }
+.pj-svg { width: 100%; height: 100%; touch-action: none; }
+.pj-svg [data-cel] { cursor: pointer; transition: fill-opacity .15s; }
+.pj-svg.pj-modulos .pj-vaga:hover { stroke-opacity: .6; fill: rgba(247,81,5,.12); }
+.pj-svg [data-cel]:not(.pj-vaga):hover { fill-opacity: .4; }
+.pj-svg [data-rc], .pj-svg [data-fonte] { cursor: grab; }
+.pj-marca.sel rect { filter: drop-shadow(0 0 10px #fff); }
+.pj-rot { fill: #101720; font-weight: 700; text-anchor: middle; dominant-baseline: central; font-family: "General Sans", sans-serif; }
+.pj-regua { fill: var(--apagado); text-anchor: middle; dominant-baseline: central; font-family: "General Sans", sans-serif; }
+.pj-legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 12px; color: var(--apagado); }
+.pj-legenda i { display: inline-block; width: 14px; height: 4px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+#pj-sel small { color: var(--apagado); }
+@media (max-width: 1250px) { .pj { grid-template-columns: 1fr; } }

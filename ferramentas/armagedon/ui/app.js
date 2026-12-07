@@ -13,6 +13,7 @@ const TITULOS = {
   acoes: ['Ações', 'Comandos enviados ao notebook'],
   configuracoes: ['Configurações', 'Uma configuração para todas as máquinas e o pendrive pronto'],
   simulador: ['Simulador de painel', 'Quantos gabinetes, qual processadora, quanto consome'],
+  projeto: ['Projeto livre', 'Monte a parede e veja receivings, fontes e cabos no lugar'],
   catalogo: ['Catálogo', 'Gabinete e processadoras usados pelo simulador'],
   ajustes: ['Ajustes', 'Este PC, senha de teste e kit'],
 };
@@ -50,6 +51,7 @@ function irPara(aba) {
   abaAtual = aba;
   if (aba === 'configuracoes') carregarConfig();
   if (aba === 'simulador' || aba === 'catalogo') window.Simulador?.abrir(aba);
+  if (aba === 'projeto') window.Projeto?.abrir();
   if (aba === 'instalacao') { naoLidas = 0; badge('#badge-log', 0); if ($('#auto-rolar').checked) rolarFim(); }
 }
 function moverIndicador() {
