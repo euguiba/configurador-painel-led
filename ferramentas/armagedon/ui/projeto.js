@@ -34,6 +34,10 @@ const cl = s => s.split(',').map(Number);
 function celulas() { if (!P.cel) { P.cel = []; for (let l = 0; l < P.rows; l++) for (let c = 0; c < P.cols; c++) P.cel.push(k(c, l)); } return P.cel; }
 const centro = key => { const [c, l] = cl(key), m = M(); return [c * m.mmL + m.mmL / 2, l * m.mmA + m.mmA / 2]; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+// Flat: da receiving ate a borda mais proxima do modulo + ~8 cm ate o conector
+const CONECTOR = 80;
+function distFlat(key, p) { const [c, l] = cl(key), m = M(); const x0 = c * m.mmL, y0 = l * m.mmA;
+  const dx = Math.max(x0 - p[0], 0, p[0] - (x0 + m.mmL)), dy = Math.max(y0 - p[1], 0, p[1] - (y0 + m.mmA)); return Math.hypot(dx, dy) + CONECTOR; }
 
 // ---------------- Distribuicao automatica ----------------
 // Divide a parede em blocos de N modulos (bw x bh). Escolhe o formato que
@@ -59,7 +63,7 @@ const centroide = mods => { const p = mods.map(centro); return [p.reduce((s, q) 
 function redistribuir() {
   const m = M(), rc = RECEIVINGS[P.rc];
   const direto = P.ligacao === 'direto';
-  const r = blocos(P.modsRC, (bw, bh) => (direto ? bw * bh <= rc.jh : bh <= rc.jh) && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA, direto ? Math.min(6, P.modsRC) : 0);
+  const r = blocos(P.modsRC, (bw, bh) => (direto ? bw * bh <= rc.jh : bh <= rc.jh) && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA, direto ? Math.min(2, P.modsRC) : 0);   // direto: 2 fileiras de ate 6
   P.rcs = r.grupos.map(g => ({ ...g, pos: centroide(g.mods) }));
   const f = blocos(P.modsFonte);
   P.fontes = f.grupos.map(g => { const c = centroide(g.mods); return { ...g, pos: [c[0], c[1] + m.mmA * .55] }; });   // um pouco abaixo da receiving
@@ -88,7 +92,8 @@ function calcular() {
     for (const x of g.mods) { const [c, l] = cl(x); if (!linhas.has(l)) linhas.set(l, []); linhas.get(l).push(c); }
     const correntes = [];
     if (P.ligacao === 'direto') {
-      for (const x of [...g.mods].sort((a, b) => { const [ca, la] = cl(a), [cb, lb] = cl(b); return ca - cb || la - lb; })) correntes.push([x]);
+      // 1a fileira JH1-JH6 da esquerda para a direita, 2a fileira JH7-JH12
+      for (const x of [...g.mods].sort((a, b) => { const [ca, la] = cl(a), [cb, lb] = cl(b); return la - lb || ca - cb; })) correntes.push([x]);
     } else for (const [l, cs] of [...linhas].sort((a, b) => a[0] - b[0])) {
       cs.sort((a, b) => a - b);
       let seg = [cs[0]];
@@ -100,7 +105,7 @@ function calcular() {
       fecha();
     }
     const cabos = correntes.map((ch, j) => {
-      const d = dist(centro(ch[0]), g.pos) / FOLGA, f = FLATS.find(x => x >= d) || 'longo';
+      const d = distFlat(ch[0], g.pos), f = FLATS.find(x => x >= d) || 'longo';
       flats[f]++; if (P.ligacao !== 'direto') flats[250] += ch.length - 1;
       return { mods: ch, primeiro: f, jh: j + 1 };
     });
