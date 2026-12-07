@@ -11,14 +11,15 @@ const n = (v, d = 0) => Number(v).toLocaleString('pt-BR', { minimumFractionDigit
 const PORTA_BASE = 650000, TENSAO = 220, FP = 0.9, USO_DISJ = 0.8, LIMITE_C13 = 10;
 const CORES = ['#F75105', '#3DDC97', '#6EA8FF', '#FFC145', '#C77DFF', '#FF6B9A', '#4DD8E0', '#B5E655', '#FF9F5A', '#8FA3FF', '#E8E36B', '#5EEAD4'];
 
+const CAT_VERSAO = 2;   // sobe quando as fichas mudam: atualiza os modelos padrao sem perder ordem/ativos
 const PADRAO = {
   gab: { nome: 'DS-D4025CS-1F (sem flat)', larguraMm: 640, alturaMm: 480, modH: 2, modV: 3, modPxL: 128, modPxA: 64,
          fonteNome: 'DS-DP320F1-5V/N', fonteV: 5, fonteA: 40, fontes: 1, eficiencia: 85, medioPct: 35, pesoKg: 0 },
   procs: [
     { nome: 'VC2', portas: 2, total: 1.3, ativo: true, obs: 'tudo em um' },
-    { nome: 'MCTRL300', portas: 2, total: 1.3, ativo: true, obs: 'enviadora, precisa de PC' },
+    { nome: 'MCTRL300', portas: 2, total: 1.3, ativo: true, obs: 'enviadora, precisa de PC (ficha: 650 mil px por porta, entrada 1920×1200)' },
     { nome: 'MCTRL600', portas: 4, total: 2.3, ativo: true, fixo: true, obs: 'enviadora; total limitado pela entrada 1920×1200' },
-    { nome: 'VC4', portas: 4, total: 2.6, ativo: true, obs: 'tudo em um (total a confirmar na ficha)' },
+    { nome: 'VC4', portas: 4, total: 2.6, ativo: true, maxL: 3840, maxA: 1920, obs: 'tudo em um (ficha: até 3840 de largura e 1920 de altura)' },
     { nome: 'VC10', portas: 10, total: 6.5, ativo: true, maxL: 10240, maxA: 8192, obs: 'tudo em um' },
     { nome: 'VX1000', portas: 10, total: 6.5, ativo: true, maxL: 10240, maxA: 8192, obs: 'tudo em um' },
     { nome: 'H2', portas: 32, total: 20.8, ativo: true, obs: '2 placas 16×RJ45' },
@@ -27,8 +28,17 @@ const PADRAO = {
 };
 let cat = carregar();
 function carregar() {
-  try { const c = JSON.parse(localStorage.getItem('arm-catalogo')); if (c?.gab && c?.procs) return { gab: { ...PADRAO.gab, ...c.gab }, procs: c.procs }; } catch { }
-  return structuredClone(PADRAO);
+  try {
+    const c = JSON.parse(localStorage.getItem('arm-catalogo'));
+    if (c?.gab && c?.procs) {
+      if (c.versao !== CAT_VERSAO) for (const p of c.procs) {
+        const d = PADRAO.procs.find(x => x.nome === p.nome);
+        if (d) for (const k of ['portas', 'total', 'maxL', 'maxA', 'fixo', 'obs']) { if (k in d) p[k] = d[k]; else delete p[k]; }
+      }
+      return { versao: CAT_VERSAO, gab: { ...PADRAO.gab, ...c.gab }, procs: c.procs };
+    }
+  } catch { }
+  return { versao: CAT_VERSAO, ...structuredClone(PADRAO) };
 }
 const salvar = () => localStorage.setItem('arm-catalogo', JSON.stringify(cat));
 
@@ -335,7 +345,7 @@ function ligarCatalogo() {
     if (j < 0 || j >= cat.procs.length) return;
     [cat.procs[i], cat.procs[j]] = [cat.procs[j], cat.procs[i]]; salvar(); desenharCatalogo();
   });
-  $('#cat-restaurar').addEventListener('click', () => { cat = structuredClone(PADRAO); salvar(); desenharCatalogo(); });
+  $('#cat-restaurar').addEventListener('click', () => { cat = { versao: CAT_VERSAO, ...structuredClone(PADRAO) }; salvar(); desenharCatalogo(); });
 }
 
 // ---------------- Ligacoes ----------------
