@@ -11,8 +11,8 @@ const CORES = ['#F75105', '#3DDC97', '#6EA8FF', '#FFC145', '#C77DFF', '#FF6B9A',
 const cor = i => CORES[((i % CORES.length) + CORES.length) % CORES.length];
 
 const MODULOS = {
-  P4:    { nome: 'Módulo P4 (320×160)',   mmL: 320, mmA: 160, pxL: 80,  pxA: 40,  ligacao: 'cascata', modsRC: 6 },
-  'P2.5': { nome: 'Módulo P2,5 (320×160)', mmL: 320, mmA: 160, pxL: 128, pxA: 64, ligacao: 'direto', modsRC: 12 },
+  P4:    { nome: 'Módulo P4 (320×160)',   mmL: 320, mmA: 160, pxL: 80,  pxA: 40,  ligacao: 'cascata', modsRC: 6, modsFonte: 6 },
+  'P2.5': { nome: 'Módulo P2,5 (320×160)', mmL: 320, mmA: 160, pxL: 128, pxA: 64, ligacao: 'direto', modsRC: 12, modsFonte: 12 },
 };
 // Fichas NovaStar: 512x384 com CI comum (512x512 com CI PWM)
 const RECEIVINGS = { 'MRV416-N': { jh: 16, pxL: 512, pxA: 384 }, 'MRV412-N': { jh: 12, pxL: 512, pxA: 384 } };
@@ -21,7 +21,7 @@ const DC = [[550, '55 cm'], [1500, '1,5 m']];  // cabo DC da fonte ao modulo
 const FOLGA = 0.82;                            // o cabo nao vai esticado
 const JUMPER_AC = 1000, PATCH = 1500, PORTA = 650000, W_FONTE = 235, V = 220, FP = 0.9;
 
-const PADRAO = { ligacao: 'cascata', modelo: 'P4', cols: 8, rows: 9, cel: null, modsRC: 6, rc: 'MRV416-N', modsFonte: 6, fontesCirc: 8, disj: 20, rcs: null, fontes: null };
+const PADRAO = { travado: false, ligacao: 'cascata', modelo: 'P4', cols: 8, rows: 9, cel: null, modsRC: 6, rc: 'MRV416-N', modsFonte: 6, fontesCirc: 8, disj: 20, rcs: null, fontes: null };
 let P = carregar();
 function carregar() {
   try { const p = JSON.parse(localStorage.getItem('arm-projeto')); if (p?.modelo) return { ...PADRAO, ...p }; } catch { }
@@ -42,12 +42,14 @@ function distFlat(key, p) { const [c, l] = cl(key), m = M(); const x0 = c * m.mm
 // ---------------- Distribuicao automatica ----------------
 // Divide a parede em blocos de N modulos (bw x bh). Escolhe o formato que
 // gera menos grupos e que a receiving aguenta (JH = linhas do bloco).
-function blocos(N, valido, alturaPreferida) {
+function blocos(N, valido, alturaPreferida, formato) {
   const cel = new Set(celulas());
   let melhor = null;
   for (let bw = 1; bw <= N; bw++) {
-    if (N % bw) continue; const bh = N / bw;
-    if (valido && !valido(bw, bh)) continue;
+    if (!formato && N % bw) continue;
+    if (formato && bw !== formato[0]) continue;
+    const bh = formato ? formato[1] : N / bw;
+    if (!formato && valido && !valido(bw, bh)) continue;
     const grupos = [];
     for (let by = 0; by * bh < P.rows; by++) for (let bx = 0; bx * bw < P.cols; bx++) {
       const mods = [];
@@ -63,9 +65,13 @@ const centroide = mods => { const p = mods.map(centro); return [p.reduce((s, q) 
 function redistribuir() {
   const m = M(), rc = RECEIVINGS[P.rc];
   const direto = P.ligacao === 'direto';
-  const r = blocos(P.modsRC, (bw, bh) => (direto ? bw * bh <= rc.jh : bh <= rc.jh) && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA, direto ? Math.min(2, P.modsRC) : 0);   // direto: 2 fileiras de ate 6
+  // Direto: sempre 2 fileiras (ex.: 12 modulos = 2x6). As da borda ficam menores sozinhas (2x4...)
+  const fileiras = Math.min(2, P.modsRC), larg = Math.ceil(P.modsRC / fileiras);
+  const r = direto ? blocos(P.modsRC, null, 0, [larg, fileiras])
+    : blocos(P.modsRC, (bw, bh) => bh <= rc.jh && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA);
   P.rcs = r.grupos.map(g => ({ ...g, pos: centroide(g.mods) }));
-  const f = blocos(P.modsFonte);
+  // Fontes no mesmo desenho das receivings quando o numero de modulos bate
+  const f = direto ? blocos(P.modsFonte, null, 0, [Math.ceil(P.modsFonte / Math.min(2, P.modsFonte)), Math.min(2, P.modsFonte)]) : blocos(P.modsFonte);
   P.fontes = f.grupos.map(g => { const c = centroide(g.mods); return { ...g, pos: [c[0], c[1] + m.mmA * .55] }; });   // um pouco abaixo da receiving
   salvar();
 }
@@ -87,7 +93,9 @@ function calcular() {
   if (semFonte.length) alertas.push(`${semFonte.length} módulo(s) sem fonte`);
   // Receivings: cada fileira continua do grupo vira uma corrente (JH)
   const flats = { 250: 0, 400: 0, 800: 0, longo: 0 };
-  const rcs = P.rcs.filter(g => g.mods.length).map((g, i) => {
+  // i = posicao fixa na lista (para escolher/arrastar); num = numero mostrado (RC1, RC2...)
+  const vivos = lista => lista.map((g, i) => ({ g, i })).filter(x => x.g.mods.length);
+  const rcs = vivos(P.rcs).map(({ g, i }, num) => {
     const linhas = new Map();
     for (const x of g.mods) { const [c, l] = cl(x); if (!linhas.has(l)) linhas.set(l, []); linhas.get(l).push(c); }
     const correntes = [];
@@ -110,17 +118,24 @@ function calcular() {
       return { mods: ch, primeiro: f, jh: j + 1 };
     });
     const px = g.mods.length * m.pxL * m.pxA;
-    if (cabos.length > rcM.jh) alertas.push(`RC ${i + 1}: ${cabos.length} correntes, a ${P.rc} tem ${rcM.jh} saídas JH`);
-    if (px > rcM.pxL * rcM.pxA) alertas.push(`RC ${i + 1}: ${n(px)} px passa de ${rcM.pxL}×${rcM.pxA}`);
-    return { ...g, i, cabos, px };
+    if (cabos.length > rcM.jh) alertas.push(`RC${num + 1}: ${cabos.length} saídas usadas, a ${P.rc} tem ${rcM.jh} JH`);
+    if (px > rcM.pxL * rcM.pxA) alertas.push(`RC${num + 1}: ${n(px)} px passa de ${rcM.pxL}×${rcM.pxA}`);
+    return { ...g, i, num, cabos, px };
   });
   if (flats.longo) alertas.push(`${flats.longo} flat(s) precisariam de mais de 80 cm: aproxime a receiving`);
-  // Fontes: cabo DC por modulo
+  // Fontes: cada cabo DC tem 2 pontas (2 modulos vizinhos); a fonte tem ate 6 cabos
   const dc = { '55 cm': 0, '1,5 m': 0, longo: 0 };
-  const fontes = P.fontes.filter(g => g.mods.length).map((g, i) => {
-    const cabos = g.mods.map(x => { const d = dist(centro(x), g.pos) / FOLGA, t = DC.find(([mm]) => mm >= d); const tipo = t ? t[1] : 'longo'; dc[tipo]++; return { mod: x, tipo }; });
-    if (g.mods.length > P.modsFonte) alertas.push(`Fonte ${i + 1}: ${g.mods.length} módulos (limite ${P.modsFonte})`);
-    return { ...g, i, cabos };
+  const fontes = vivos(P.fontes).map(({ g, i }, num) => {
+    const ord = [...g.mods].sort((a, b) => { const [ca, la] = cl(a), [cb, lb] = cl(b); return la - lb || ca - cb; });
+    const cabos = [];
+    for (let j = 0; j < ord.length; j += 2) {
+      const par = ord.slice(j, j + 2);
+      const d = Math.max(...par.map(x => dist(centro(x), g.pos))) / FOLGA, t = DC.find(([mm]) => mm >= d), tipo = t ? t[1] : 'longo';
+      dc[tipo]++; cabos.push({ mods: par, tipo });
+    }
+    if (g.mods.length > P.modsFonte) alertas.push(`F${num + 1}: ${g.mods.length} módulos (limite ${P.modsFonte})`);
+    if (cabos.length > 6) alertas.push(`F${num + 1}: ${cabos.length} cabos DC (a fonte tem 6 saídas)`);
+    return { ...g, i, num, cabos };
   });
   if (dc.longo) alertas.push(`${dc.longo} cabo(s) DC passariam de 1,5 m: aproxime a fonte`);
   // Rede: receivings em serpentina, dividida por portas de 650 mil px
@@ -179,7 +194,11 @@ function desenhar() {
     : `<rect x="${p[0] - tam * 1.5}" y="${p[1] - tam * .85}" width="${tam * 3}" height="${tam * 1.7}" rx="${tam * .35}" fill="${c2}" ${dados}/>`) +
     `<text x="${p[0]}" y="${p[1]}" class="pj-rot" font-size="${tam * .95}" pointer-events="none">${txt}</text>`;
   // DC
-  if (camadas.dc) for (const f of r.fontes) for (const cb of f.cabos) s += linha(f.pos, centro(cb.mod), COR_DC[cb.tipo], esp * .9, 'opacity=".85"');
+  if (camadas.dc) for (const f of r.fontes) for (const cb of f.cabos) {
+    // cabo de 2 pontas: da fonte ate a divisao, e dali para os 2 modulos
+    const ps = cb.mods.map(centro), meio = [(f.pos[0] + ps.reduce((a, p) => a + p[0], 0) / ps.length) / 2, (f.pos[1] + ps.reduce((a, p) => a + p[1], 0) / ps.length) / 2];
+    s += linha(f.pos, meio, COR_DC[cb.tipo], esp * 1.1, 'opacity=".9"') + ps.map(p => linha(meio, p, COR_DC[cb.tipo], esp * .7, 'opacity=".85"')).join('');
+  }
   // flats
   if (camadas.flat) for (const g of r.rcs) for (const cb of g.cabos) {
     s += linha(g.pos, centro(cb.mods[0]), COR_FLAT[cb.primeiro], esp * 1.1);
@@ -202,11 +221,11 @@ function desenhar() {
   // marcadores
   if (camadas.fonte || ferramenta === 'fonte') for (const f of r.fontes) {
     const sel = selecao?.tipo === 'fonte' && selecao.i === f.i;
-    s += `<g class="pj-marca ${sel ? 'sel' : ''}">${rotulo(f.pos, `F${f.i + 1}`, sel ? '#fff' : cor(f.i), esp * 6, 'rect', `data-fonte="${f.i}" stroke="#101720" stroke-width="${esp}"`)}</g>`;
+    s += `<g class="pj-marca ${sel ? 'sel' : ''}">${rotulo(f.pos, `F${f.num + 1}`, sel ? '#fff' : cor(f.i), esp * 6, 'rect', `data-fonte="${f.i}" stroke="#101720" stroke-width="${esp}"`)}</g>`;
   }
   if (camadas.rc || ferramenta === 'rc') for (const g of r.rcs) {
     const sel = selecao?.tipo === 'rc' && selecao.i === g.i;
-    s += `<g class="pj-marca ${sel ? 'sel' : ''}">${rotulo(g.pos, `RC${g.i + 1}`, sel ? '#fff' : cor(g.i), esp * 6.5, 'rect', `data-rc="${g.i}" stroke="#101720" stroke-width="${esp}"`)}</g>`;
+    s += `<g class="pj-marca ${sel ? 'sel' : ''}">${rotulo(g.pos, `RC${g.num + 1}`, sel ? '#fff' : cor(g.i), esp * 6.5, 'rect', `data-rc="${g.i}" stroke="#101720" stroke-width="${esp}"`)}</g>`;
   }
   s += '</svg>';
   $('#pj-desenho').innerHTML = s;
@@ -228,7 +247,7 @@ function resumo(r) {
   const mat = [
     [M().nome, `${N} un`], [`Receiving ${P.rc}`, `${r.rcs.length} un`], ['Fonte DS-DP320F1-5V/N (5V 40A)', `${r.fontes.length} un`],
     ['Cabo flat 25 cm', `${r.flats[250]} un`], ['Cabo flat 40 cm', `${r.flats[400]} un`], ['Cabo flat 80 cm', `${r.flats[800]} un`],
-    ['Cabo DC 55 cm', `${r.dc['55 cm']} un`], ['Cabo DC 1,5 m', `${r.dc['1,5 m']} un`],
+    ['Cabo DC 2 pontas 55 cm', `${r.dc['55 cm']} un`], ['Cabo DC 2 pontas 1,5 m', `${r.dc['1,5 m']} un`],
     ['Cabo de energia da receiving', `${r.rcs.length} un`],
     ['Cabo AC entre fontes (1 m)', `${r.ac['1 m']} un`], ...(r.ac.maior.length ? [['Cabo AC entre fontes (maior)', r.ac.maior.map(x => n(x, 1) + ' m').join(', ')]] : []),
     ['Chegada de energia 220V', `${r.circuitos.length} (disjuntor ${P.disj}A)`],
@@ -237,34 +256,52 @@ function resumo(r) {
   ];
   $('#pj-material').innerHTML = mat.map(([a, b]) => `<li>${esc(a)}<small>${esc(b)}</small></li>`).join('');
   const sel = selecao && (selecao.tipo === 'rc' ? r.rcs : r.fontes).find(g => g.i === selecao.i);
-  $('#pj-sel').innerHTML = !sel ? (ferramenta === 'modulos' ? 'Clique ou arraste nas vagas para colocar e tirar módulos. Dá para fazer fileiras de tamanhos diferentes.' : `Clique numa ${ferramenta === 'rc' ? 'receiving' : 'fonte'} para escolher; arraste para mudar o lugar. Com uma escolhida, clique nos módulos para passar para ela.`)
-    : selecao.tipo === 'rc'
-      ? `<b>RC${sel.i + 1}</b> · ${sel.mods.length} módulos · ${sel.cabos.length} de ${RECEIVINGS[P.rc].jh} JH · ${n(sel.px)} px<br><small>${sel.cabos.map(c => `JH${c.jh}: ${c.mods.length} mód., flat ${c.primeiro === 'longo' ? '> 80 cm' : c.primeiro / 10 + ' cm'}`).join(' · ')}</small>`
-      : `<b>F${sel.i + 1}</b> · ${sel.mods.length} de ${P.modsFonte} módulos<br><small>DC: ${sel.cabos.filter(c => c.tipo === '55 cm').length}× 55 cm · ${sel.cabos.filter(c => c.tipo === '1,5 m').length}× 1,5 m${sel.cabos.some(c => c.tipo === 'longo') ? ' · ' + sel.cabos.filter(c => c.tipo === 'longo').length + '× longo demais' : ''}</small>`;
+  const nome = selecao?.tipo === 'rc' ? 'receiving' : 'fonte';
+  let h = '';
+  if (P.travado && !sel) h = `<span class="tag ok">Travado</span> A distribuição está fixa: mudar a parede não embaralha mais. Clique em <b>Editar</b> para mexer.`;
+  else if (ferramenta === 'modulos' && P.travado) h = '';
+  else if (ferramenta === 'modulos') h = 'Clique ou arraste nas vagas para colocar e tirar módulos. Dá para fazer fileiras de tamanhos diferentes.';
+  else if (!sel) h = `Clique numa ${ferramenta === 'rc' ? 'receiving' : 'fonte'} (ou num módulo dela) para escolher. Arraste o marcador para mudar o lugar.`;
+  else if (selecao.tipo === 'rc') h = `<b>RC${sel.num + 1}</b> · ${sel.mods.length} módulos · ${sel.cabos.length} de ${RECEIVINGS[P.rc].jh} JH · ${n(sel.px)} px<br><small>${sel.cabos.map(c => `JH${c.jh}: flat ${c.primeiro === 'longo' ? '> 80 cm' : c.primeiro / 10 + ' cm'}${c.mods.length > 1 ? ` (+${c.mods.length - 1} em cascata)` : ''}`).join(' · ')}</small>`;
+  else h = `<b>F${sel.num + 1}</b> · ${sel.mods.length} de ${P.modsFonte} módulos · ${sel.cabos.length} de 6 cabos DC<br><small>${sel.cabos.filter(c => c.tipo === '55 cm').length}× 55 cm · ${sel.cabos.filter(c => c.tipo === '1,5 m').length}× 1,5 m${sel.cabos.some(c => c.tipo === 'longo') ? ' · ' + sel.cabos.filter(c => c.tipo === 'longo').length + '× longo demais' : ''} (cada cabo com 2 pontas)</small>`;
+  if (P.travado && sel) h = '<span class="tag ok">Travado</span> ' + h;
+  if (pincel && sel) h += `<div class="sim-caixa dica">Clique ou arraste nos módulos que vão para a <b>${selecao.tipo === 'rc' ? 'RC' : 'F'}${sel.num + 1}</b>. Quando terminar, clique em <b>OK</b>.</div>`;
+  const bt = [];
+  if (P.travado) bt.push('<button class="btn" data-pj="editar">Editar</button>');
+  else {
+    if (sel && !pincel) bt.push(`<button class="btn" data-pj="pincel">Passar módulos para esta ${nome}</button>`);
+    if (ferramenta !== 'modulos') bt.push(`<button class="btn" data-pj="nova">Nova ${ferramenta === 'rc' ? 'receiving' : 'fonte'}</button>`);
+    bt.push('<button class="btn primario" data-pj="ok">OK</button>');
+  }
+  $('#pj-sel').innerHTML = h + `<div class="botoes">${bt.join('')}</div>`;
 }
 
 // ---------------- Interacao ----------------
 function ptSvg(e) { const svg = $('#pj-desenho svg'), p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
-let arraste = null, pintura = null;
-function mudouParede() { P.rcs = null; P.fontes = null; selecao = null; salvar(); desenhar(); }
+let arraste = null, pintura = null, pincel = false;
+// Parede mudou: refaz a distribuicao, a nao ser que esteja travada
+function mudouParede() { if (!P.travado) { P.rcs = null; P.fontes = null; } selecao = null; pincel = false; salvar(); desenhar(); }
 function ligar() {
   const area = $('#pj-desenho');
   area.addEventListener('pointerdown', e => {
     const rcEl = e.target.closest('[data-rc]'), fEl = e.target.closest('[data-fonte]'), celEl = e.target.closest('[data-cel]');
     if (rcEl || fEl) {
       const tipo = rcEl ? 'rc' : 'fonte', i = +(rcEl || fEl).dataset[rcEl ? 'rc' : 'fonte'];
-      selecao = { tipo, i }; arraste = { tipo, i }; area.setPointerCapture(e.pointerId); e.preventDefault(); desenhar(); return;
+      if (!selecao || selecao.tipo !== tipo || selecao.i !== i) pincel = false;
+      selecao = { tipo, i }; e.preventDefault();
+      if (!P.travado) { arraste = { tipo, i }; area.setPointerCapture(e.pointerId); }
+      desenhar(); return;
     }
-    if (!celEl) { selecao = null; desenhar(); return; }
+    if (!celEl) { selecao = null; pincel = false; desenhar(); return; }
     const key = celEl.dataset.cel; e.preventDefault();
     if (ferramenta === 'modulos') {
-      const tem = celulas().includes(key); pintura = tem ? 'tirar' : 'por'; aplicarPintura(key);
-    } else {
-      const lista = ferramenta === 'rc' ? P.rcs : P.fontes;
-      const dono = lista.findIndex(g => g.mods.includes(key));
-      if (selecao?.tipo === ferramenta && dono !== selecao.i) { pintura = 'grupo'; passarPara(key); }
-      else { selecao = dono >= 0 ? { tipo: ferramenta, i: dono } : null; desenhar(); }
+      if (P.travado) return window.toast?.('Está travado: clique em Editar para mexer na parede.', 'warn');
+      pintura = celulas().includes(key) ? 'tirar' : 'por'; aplicarPintura(key); return;
     }
+    if (pincel && selecao?.tipo === ferramenta && !P.travado) { pintura = 'grupo'; passarPara(key); return; }
+    // Sem pincel: clicar no modulo so escolhe a receiving/fonte dele (nao muda nada)
+    const lista = ferramenta === 'rc' ? P.rcs : P.fontes, dono = lista.findIndex(g => g.mods.includes(key));
+    selecao = dono >= 0 ? { tipo: ferramenta, i: dono } : null; pincel = false; desenhar();
   });
   area.addEventListener('pointermove', e => {
     if (arraste) {
@@ -276,18 +313,34 @@ function ligar() {
     if (pintura === 'grupo') passarPara(el.dataset.cel); else aplicarPintura(el.dataset.cel);
   });
   window.addEventListener('pointerup', () => { if (arraste || pintura) { arraste = null; const p = pintura; pintura = null; salvar(); if (p === 'por' || p === 'tirar') mudouParede(); } });
+  $('#pj-sel').addEventListener('click', e => {
+    const a = e.target.closest('[data-pj]')?.dataset.pj; if (!a) return;
+    if (a === 'pincel') pincel = true;
+    if (a === 'ok') { pincel = false; selecao = null; P.travado = true; salvar(); window.toast?.('Distribuição travada.', 'ok'); }
+    if (a === 'editar') { P.travado = false; salvar(); }
+    if (a === 'nova') {
+      const lista = ferramenta === 'rc' ? P.rcs : P.fontes, m = M();
+      lista.push({ bx: 999, by: 0, mods: [], pos: [P.cols * m.mmL / 2, P.rows * m.mmA / 2] });
+      selecao = { tipo: ferramenta, i: lista.length - 1 }; pincel = true; salvar();
+      window.toast?.('Clique nos módulos da nova ' + (ferramenta === 'rc' ? 'receiving' : 'fonte') + ' e arraste o marcador para o lugar.', 'info');
+    }
+    desenhar();
+  });
   $$('#pj-ferramenta button').forEach(b => b.addEventListener('click', () => {
-    ferramenta = b.dataset.f; selecao = null; $$('#pj-ferramenta button').forEach(x => x.classList.toggle('ativo', x === b));
+    ferramenta = b.dataset.f; selecao = null; pincel = false; $$('#pj-ferramenta button').forEach(x => x.classList.toggle('ativo', x === b));
     if (ferramenta === 'fonte') camadas.fonte = true; if (ferramenta === 'rc') camadas.rc = true; marcarCamadas(); desenhar();
   }));
   $$('#pj-camadas button').forEach(b => b.addEventListener('click', () => { camadas[b.dataset.c] = !camadas[b.dataset.c]; marcarCamadas(); desenhar(); }));
   const f = $('#pj-form');
   f.addEventListener('change', () => {
-    if (f.modelo.value !== P.modelo) { const mm = MODULOS[f.modelo.value]; f.ligacao.value = mm.ligacao; f.modsRC.value = mm.modsRC; }
+    if (P.travado && !confirm('A distribuição está travada. Mudar essa opção refaz receivings e fontes. Continuar?')) { preencherForm(); return; }
+    if (f.modelo.value !== P.modelo) { const mm = MODULOS[f.modelo.value]; f.ligacao.value = mm.ligacao; f.modsRC.value = mm.modsRC; f.modsFonte.value = mm.modsFonte; }
     P.modelo = f.modelo.value; P.ligacao = f.ligacao.value; P.rc = f.rc.value; P.modsRC = Math.max(1, +f.modsRC.value || 6); P.modsFonte = Math.max(1, +f.modsFonte.value || 6);
-    P.fontesCirc = Math.max(1, +f.fontesCirc.value || 8); P.disj = +f.disj.value; mudouParede();
+    P.fontesCirc = Math.max(1, +f.fontesCirc.value || 8); P.disj = +f.disj.value; P.travado = false; mudouParede();
   });
+  const podeMexer = () => { if (P.travado) { window.toast?.('Está travado: clique em Editar para mexer na parede.', 'warn'); return false; } return true; };
   $$('[data-pjpasso]').forEach(b => b.addEventListener('click', () => {
+    if (!podeMexer()) return;
     const q = b.dataset.pjpasso, v = Math.min(60, Math.max(1, P[q] + +b.dataset.d)), cresceu = v > P[q];
     const velho = P[q]; P[q] = v;
     if (cresceu) { // a parede cresce junto com a grade
@@ -295,9 +348,12 @@ function ligar() {
     } else P.cel = celulas().filter(x => { const [c, l] = cl(x); return c < P.cols && l < P.rows; });
     mudouParede();
   }));
-  $('#pj-encher').addEventListener('click', () => { P.cel = null; mudouParede(); });
-  $('#pj-limpar').addEventListener('click', () => { P.cel = []; mudouParede(); });
-  $('#pj-auto').addEventListener('click', () => { P.rcs = null; P.fontes = null; selecao = null; salvar(); desenhar(); window.toast?.('Receivings e fontes redistribuídas.', 'ok'); });
+  $('#pj-encher').addEventListener('click', () => { if (podeMexer()) { P.cel = null; mudouParede(); } });
+  $('#pj-limpar').addEventListener('click', () => { if (podeMexer()) { P.cel = []; mudouParede(); } });
+  $('#pj-auto').addEventListener('click', () => {
+    if (P.travado && !confirm('Refazer a distribuição automática? Seus ajustes de receivings e fontes serão perdidos.')) return;
+    P.travado = false; P.rcs = null; P.fontes = null; selecao = null; pincel = false; salvar(); desenhar(); window.toast?.('Receivings e fontes redistribuídas.', 'ok');
+  });
 }
 function aplicarPintura(key) {
   const tem = celulas().includes(key);
@@ -307,10 +363,10 @@ function aplicarPintura(key) {
 function passarPara(key) {
   if (!celulas().includes(key)) return;
   const lista = selecao.tipo === 'rc' ? P.rcs : P.fontes;
+  if (lista[selecao.i].mods.includes(key)) return;
   for (const g of lista) g.mods = g.mods.filter(x => x !== key);
   lista[selecao.i].mods.push(key); desenhar();
-}
-// Durante a pintura so redesenha os modulos (sem recalcular receivings)
+}// Durante a pintura so redesenha os modulos (sem recalcular receivings)
 function desenharRapido() { P.rcs = P.rcs?.map(g => ({ ...g, mods: g.mods.filter(x => P.cel.includes(x)) })) || null; desenhar(); }
 function marcarCamadas() { $$('#pj-camadas button').forEach(b => b.classList.toggle('ativo', !!camadas[b.dataset.c])); }
 function preencherForm() {
