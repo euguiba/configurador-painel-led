@@ -11,8 +11,8 @@ const CORES = ['#F75105', '#3DDC97', '#6EA8FF', '#FFC145', '#C77DFF', '#FF6B9A',
 const cor = i => CORES[((i % CORES.length) + CORES.length) % CORES.length];
 
 const MODULOS = {
-  P4:    { nome: 'Módulo P4 (320×160)',   mmL: 320, mmA: 160, pxL: 80,  pxA: 40 },
-  'P2.5': { nome: 'Módulo P2,5 (320×160)', mmL: 320, mmA: 160, pxL: 128, pxA: 64 },
+  P4:    { nome: 'Módulo P4 (320×160)',   mmL: 320, mmA: 160, pxL: 80,  pxA: 40,  ligacao: 'cascata', modsRC: 6 },
+  'P2.5': { nome: 'Módulo P2,5 (320×160)', mmL: 320, mmA: 160, pxL: 128, pxA: 64, ligacao: 'direto', modsRC: 12 },
 };
 // Fichas NovaStar: 512x384 com CI comum (512x512 com CI PWM)
 const RECEIVINGS = { 'MRV416-N': { jh: 16, pxL: 512, pxA: 384 }, 'MRV412-N': { jh: 12, pxL: 512, pxA: 384 } };
@@ -21,7 +21,7 @@ const DC = [[550, '55 cm'], [1500, '1,5 m']];  // cabo DC da fonte ao modulo
 const FOLGA = 0.82;                            // o cabo nao vai esticado
 const JUMPER_AC = 1000, PATCH = 1500, PORTA = 650000, W_FONTE = 235, V = 220, FP = 0.9;
 
-const PADRAO = { modelo: 'P4', cols: 8, rows: 9, cel: null, modsRC: 6, rc: 'MRV416-N', modsFonte: 6, fontesCirc: 8, disj: 20, rcs: null, fontes: null };
+const PADRAO = { ligacao: 'cascata', modelo: 'P4', cols: 8, rows: 9, cel: null, modsRC: 6, rc: 'MRV416-N', modsFonte: 6, fontesCirc: 8, disj: 20, rcs: null, fontes: null };
 let P = carregar();
 function carregar() {
   try { const p = JSON.parse(localStorage.getItem('arm-projeto')); if (p?.modelo) return { ...PADRAO, ...p }; } catch { }
@@ -38,7 +38,7 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // ---------------- Distribuicao automatica ----------------
 // Divide a parede em blocos de N modulos (bw x bh). Escolhe o formato que
 // gera menos grupos e que a receiving aguenta (JH = linhas do bloco).
-function blocos(N, valido) {
+function blocos(N, valido, alturaPreferida) {
   const cel = new Set(celulas());
   let melhor = null;
   for (let bw = 1; bw <= N; bw++) {
@@ -50,7 +50,7 @@ function blocos(N, valido) {
       for (let l = by * bh; l < Math.min(P.rows, (by + 1) * bh); l++) for (let c = bx * bw; c < Math.min(P.cols, (bx + 1) * bw); c++) if (cel.has(k(c, l))) mods.push(k(c, l));
       if (mods.length) grupos.push({ bx, by, mods });
     }
-    const nota = grupos.length * 100 + Math.abs(bw - bh);
+    const nota = grupos.length * 100 + (alturaPreferida ? Math.abs(bh - alturaPreferida) : Math.abs(bw - bh));
     if (!melhor || nota < melhor.nota) melhor = { nota, grupos, bw, bh };
   }
   return melhor || { grupos: [], bw: 1, bh: 1 };
@@ -58,7 +58,8 @@ function blocos(N, valido) {
 const centroide = mods => { const p = mods.map(centro); return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]; };
 function redistribuir() {
   const m = M(), rc = RECEIVINGS[P.rc];
-  const r = blocos(P.modsRC, (bw, bh) => bh <= rc.jh && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA);
+  const direto = P.ligacao === 'direto';
+  const r = blocos(P.modsRC, (bw, bh) => (direto ? bw * bh <= rc.jh : bh <= rc.jh) && bw * bh * m.pxL * m.pxA <= rc.pxL * rc.pxA, direto ? Math.min(6, P.modsRC) : 0);
   P.rcs = r.grupos.map(g => ({ ...g, pos: centroide(g.mods) }));
   const f = blocos(P.modsFonte);
   P.fontes = f.grupos.map(g => { const c = centroide(g.mods); return { ...g, pos: [c[0], c[1] + m.mmA * .55] }; });   // um pouco abaixo da receiving
@@ -86,7 +87,9 @@ function calcular() {
     const linhas = new Map();
     for (const x of g.mods) { const [c, l] = cl(x); if (!linhas.has(l)) linhas.set(l, []); linhas.get(l).push(c); }
     const correntes = [];
-    for (const [l, cs] of [...linhas].sort((a, b) => a[0] - b[0])) {
+    if (P.ligacao === 'direto') {
+      for (const x of [...g.mods].sort((a, b) => { const [ca, la] = cl(a), [cb, lb] = cl(b); return ca - cb || la - lb; })) correntes.push([x]);
+    } else for (const [l, cs] of [...linhas].sort((a, b) => a[0] - b[0])) {
       cs.sort((a, b) => a - b);
       let seg = [cs[0]];
       const fecha = () => {
@@ -98,7 +101,7 @@ function calcular() {
     }
     const cabos = correntes.map((ch, j) => {
       const d = dist(centro(ch[0]), g.pos) / FOLGA, f = FLATS.find(x => x >= d) || 'longo';
-      flats[f]++; flats[250] += ch.length - 1;
+      flats[f]++; if (P.ligacao !== 'direto') flats[250] += ch.length - 1;
       return { mods: ch, primeiro: f, jh: j + 1 };
     });
     const px = g.mods.length * m.pxL * m.pxA;
@@ -176,6 +179,7 @@ function desenhar() {
   if (camadas.flat) for (const g of r.rcs) for (const cb of g.cabos) {
     s += linha(g.pos, centro(cb.mods[0]), COR_FLAT[cb.primeiro], esp * 1.1);
     for (let j = 1; j < cb.mods.length; j++) s += linha(centro(cb.mods[j - 1]), centro(cb.mods[j]), COR_FLAT[250], esp * .7, `stroke-dasharray="${esp * 3} ${esp * 2}"`);
+    cb.mods.forEach((x, j) => { const p = centro(x); s += `<text x="${p[0] - m.mmL * .3}" y="${p[1] - m.mmA * .26}" class="pj-jh" font-size="${esp * 5}">JH${cb.jh}${j ? '.' + (j + 1) : ''}</text>`; });
   }
   // AC
   if (camadas.ac) r.circuitos.forEach((c, ci) => {
@@ -210,7 +214,7 @@ function resumo(r) {
   const cart = (rot, val, sub, cls = '') => `<div class="card sim-num-card ${cls}"><small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
   $('#pj-numeros').innerHTML =
     cart('Painel', `${N} módulos`, `${r.largPx} × ${r.altPx} px · ${n(N * m.mmL * m.mmA / 1e6, 2)} m²`) +
-    cart('Receivings', `${r.rcs.length} × ${P.rc}`, `${P.modsRC} módulos cada (padrão)`) +
+    cart('Receivings', `${r.rcs.length} × ${P.rc}`, `${P.modsRC} módulos cada · flats ${P.ligacao === 'direto' ? 'diretos' : 'em cascata'}`) +
     cart('Fontes', `${r.fontes.length}`, `até ${P.modsFonte} módulos · ${n(r.wMax / 1000, 2)} kW máx.`, 'laranja') +
     cart('Processadora', r.proc ? r.proc.nome : '—', `${r.portas.length} porta(s) · ${n(r.total / 1e6, 2)} mi px`) +
     cart('Circuitos', `${r.circuitos.length} × ${P.disj}A`, `até ${r.porCirc} fontes por circuito`) +
@@ -274,7 +278,8 @@ function ligar() {
   $$('#pj-camadas button').forEach(b => b.addEventListener('click', () => { camadas[b.dataset.c] = !camadas[b.dataset.c]; marcarCamadas(); desenhar(); }));
   const f = $('#pj-form');
   f.addEventListener('change', () => {
-    P.modelo = f.modelo.value; P.rc = f.rc.value; P.modsRC = Math.max(1, +f.modsRC.value || 6); P.modsFonte = Math.max(1, +f.modsFonte.value || 6);
+    if (f.modelo.value !== P.modelo) { const mm = MODULOS[f.modelo.value]; f.ligacao.value = mm.ligacao; f.modsRC.value = mm.modsRC; }
+    P.modelo = f.modelo.value; P.ligacao = f.ligacao.value; P.rc = f.rc.value; P.modsRC = Math.max(1, +f.modsRC.value || 6); P.modsFonte = Math.max(1, +f.modsFonte.value || 6);
     P.fontesCirc = Math.max(1, +f.fontesCirc.value || 8); P.disj = +f.disj.value; mudouParede();
   });
   $$('[data-pjpasso]').forEach(b => b.addEventListener('click', () => {
@@ -305,7 +310,7 @@ function desenharRapido() { P.rcs = P.rcs?.map(g => ({ ...g, mods: g.mods.filter
 function marcarCamadas() { $$('#pj-camadas button').forEach(b => b.classList.toggle('ativo', !!camadas[b.dataset.c])); }
 function preencherForm() {
   const f = $('#pj-form');
-  f.modelo.value = P.modelo; f.rc.value = P.rc; f.modsRC.value = P.modsRC; f.modsFonte.value = P.modsFonte; f.fontesCirc.value = P.fontesCirc; f.disj.value = P.disj;
+  f.modelo.value = P.modelo; f.ligacao.value = P.ligacao; f.rc.value = P.rc; f.modsRC.value = P.modsRC; f.modsFonte.value = P.modsFonte; f.fontesCirc.value = P.fontesCirc; f.disj.value = P.disj;
   $('#pj-cols').textContent = P.cols; $('#pj-rows').textContent = P.rows;
 }
 let pronto = false;

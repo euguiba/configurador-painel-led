@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Armagedon · Global LED</title>
 <link rel="icon" href="assets/icone.png">
-<link rel="stylesheet" href="app.css?v=5">
+<link rel="stylesheet" href="app.css?v=6">
 </head>
 <body>
 
@@ -340,6 +340,7 @@
               <div class="botoes"><button class="btn" id="pj-encher">Preencher tudo</button><button class="btn" id="pj-limpar">Esvaziar</button></div>
               <form class="form sim-form" id="pj-form" onsubmit="return false">
                 <label class="campo">Módulo<select name="modelo"><option value="P4">P4 · 320×160 · 80×40 px</option><option value="P2.5">P2,5 · 320×160 · 128×64 px</option></select></label>
+                <label class="campo">Flats<select name="ligacao"><option value="direto">Direto: 1 por módulo</option><option value="cascata">Em cascata (fileira)</option></select></label>
                 <label class="campo">Receiving<select name="rc"><option>MRV416-N</option><option>MRV412-N</option></select></label>
                 <label class="campo">Módulos por receiving<input name="modsRC" type="number" min="1" max="48" value="6"></label>
                 <label class="campo">Módulos por fonte<input name="modsFonte" type="number" min="1" max="24" value="6"></label>
@@ -429,8 +430,8 @@
   </div>
 </div>
 
-<script src="app.js?v=5"></script>
-<script src="simulador.js?v=5"></script>
-<script src="projeto.js?v=5"></script>
+<script src="app.js?v=6"></script>
+<script src="simulador.js?v=6"></script>
+<script src="projeto.js?v=6"></script>
 </body>
 </html>

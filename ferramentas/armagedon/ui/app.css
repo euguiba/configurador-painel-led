@@ -423,3 +423,4 @@ button.ferr:hover .ferr-ico { transform: rotate(-8deg) scale(1.08); }
 .pj-legenda i { display: inline-block; width: 14px; height: 4px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
 #pj-sel small { color: var(--apagado); }
 @media (max-width: 1250px) { .pj { grid-template-columns: 1fr; } }
+.pj-jh { fill: #EEF1F4; fill-opacity: .75; font-weight: 600; font-family: "General Sans", sans-serif; dominant-baseline: hanging; pointer-events: none; }
