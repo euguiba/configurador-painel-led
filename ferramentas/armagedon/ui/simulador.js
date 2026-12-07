@@ -248,13 +248,15 @@ function ligarDesenho() {
 }
 // ---------------- Tela ----------------
 const form = () => $('#sim-form');
-let modo = 'medida', ultimo = null;
-function lerForm() { return { ...Object.fromEntries(new FormData(form())), modo }; }
+let ultimo = null, avisoMedida = '';
+function lerForm() { return { ...Object.fromEntries(new FormData(form())), modo: 'gabinetes', bits: 8 }; }
 function atualizar() {
   const r = ultimo = calcular(lerForm());
   const g = r.g;
   $('#sim-gab-nome').textContent = g.nome;
-  $('#sim-ajuste').innerHTML = r.aviso ? `<div class="sim-caixa">${r.aviso}</div>` : '';
+  $('#sim-ajuste').innerHTML = avisoMedida ? `<div class="sim-caixa">${avisoMedida}</div>` : '';
+  $('#sim-tamanho').innerHTML = `<b>${r.N} gabinetes</b> · ${n(r.mL, 2)} × ${n(r.mA, 2)} m · ${r.pxL} × ${r.pxA} px`;
+  $$('#sim-hz button').forEach(b => b.classList.toggle('ativo', +b.dataset.hz === r.hz));
   // Processadora
   const e = r.esc;
   const estado = !e ? ['nenhuma cabe', 'erro'] : e.uso > 1 ? ['não cabe', 'erro'] : e.uso > 0.85 ? ['no limite', 'warn'] : ['com folga', 'ok'];
@@ -264,7 +266,7 @@ function atualizar() {
       <div class="sim-barra"><i style="width:${Math.min(100, e.uso * 100)}%" class="${estado[1]}"></i></div>
       <small>${e.portas} de ${e.p.portas} portas · ${n(r.N * g.px / 1e6, 2)} de ${n(capTotal(e.p, r.hz, r.bits) / 1e6, 2)} mi px a ${r.hz}Hz/${r.bits} bits · ${r.porPorta} gabinetes por cabo</small></div>`
       : `<div class="sim-escolha"><b>Nenhuma processadora do catálogo dá conta</b><span>Baixe a frequência, divida o painel ou ative outra no Catálogo.</span></div>`) +
-    (r.sugestao ? `<div class="sim-caixa dica">Dá para usar a <b>${esc(r.sugestao.p.nome)}</b> baixando para <b>${r.sugestao.hz}Hz</b> (${r.sugestao.portas}/${r.sugestao.p.portas} portas, ${n(r.sugestao.uso * 100)}% usado). Teste a imagem antes: frequência baixa pode tremular em câmera.</div>` : '') +
+    (r.sugestao ? `<div class="sim-caixa dica">Dá para usar a <b>${esc(r.sugestao.p.nome)}</b> baixando para <b>${r.sugestao.hz}Hz</b> (${r.sugestao.portas}/${r.sugestao.p.portas} portas, ${n(r.sugestao.uso * 100)}% usado). Teste a imagem antes: frequência baixa pode tremular em câmera.<div class="botoes"><button class="btn" data-usarhz="${r.sugestao.hz}">Usar a ${esc(r.sugestao.p.nome)} a ${r.sugestao.hz}Hz</button></div></div>` : '') +
     `<ul class="lista-inst sim-procs">${linhas}</ul>`;
   // Numeros
   const fase = r.rede === 'ff';
@@ -352,18 +354,26 @@ function ligarCatalogo() {
 function ligar() {
   const f = form();
   const salvo = JSON.parse(localStorage.getItem('arm-sim') || 'null');
-  if (salvo) { for (const [k, v] of Object.entries(salvo)) if (f.elements[k]) f.elements[k].value = v; if (salvo.modo) modo = salvo.modo; }
-  const aplicarModo = () => {
-    $$('#sim-modo button').forEach(b => b.classList.toggle('ativo', b.dataset.m === modo));
-    f.classList.toggle('modo-gab', modo === 'gabinetes');
-  };
-  aplicarModo();
-  f.addEventListener('input', () => { localStorage.setItem('arm-sim', JSON.stringify(lerForm())); atualizar(); });
-  $$('#sim-modo button').forEach(b => b.addEventListener('click', () => {
-    if (modo === 'medida' && b.dataset.m === 'gabinetes' && ultimo) { f.elements.cols.value = ultimo.cols; f.elements.rows.value = ultimo.rows; }
-    modo = b.dataset.m; aplicarModo(); localStorage.setItem('arm-sim', JSON.stringify(lerForm())); atualizar();
+  if (salvo) for (const k of ['cols', 'rows', 'hz', 'rede', 'disj', 'brilho']) if (salvo[k] != null && f.elements[k]) f.elements[k].value = salvo[k];
+  if (![...f.elements.brilho.options].some(o => o.value === f.elements.brilho.value)) f.elements.brilho.value = '100';
+  const guardar = () => localStorage.setItem('arm-sim', JSON.stringify(lerForm()));
+  const mudou = () => { guardar(); atualizar(); };
+  const setHz = hz => { f.elements.hz.value = hz; mudou(); };
+  f.addEventListener('input', e => {
+    if (e.target.dataset.medida !== undefined) {
+      const L = +f.elements.largura.value, A = +f.elements.altura.value;
+      if (L > 0 && A > 0) {
+        const r = calcular({ ...lerForm(), modo: 'medida', largura: L, altura: A });
+        f.elements.cols.value = r.cols; f.elements.rows.value = r.rows; avisoMedida = r.aviso;
+      }
+    } else if (e.target.name === 'cols' || e.target.name === 'rows') avisoMedida = '';
+    mudou();
+  });
+  $$('[data-passo]').forEach(b => b.addEventListener('click', () => {
+    const i = f.elements[b.dataset.passo]; i.value = Math.min(200, Math.max(1, (+i.value || 1) + +b.dataset.d)); avisoMedida = ''; mudou();
   }));
-  $$('#sim-camada button').forEach(b => b.addEventListener('click', () => {
+  $$('#sim-hz button').forEach(b => b.addEventListener('click', () => setHz(b.dataset.hz)));
+  $('#sim-proc').addEventListener('click', e => { const b = e.target.closest('[data-usarhz]'); if (b) setHz(b.dataset.usarhz); });  $$('#sim-camada button').forEach(b => b.addEventListener('click', () => {
     camada = b.dataset.c; $$('#sim-camada button').forEach(x => x.classList.toggle('ativo', x === b)); editando = false; desenhar(ultimo);
   }));
   $('#sim-copiar').addEventListener('click', async () => {
