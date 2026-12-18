@@ -6,12 +6,16 @@ const TOKEN = location.hash.slice(1);
 const DEMO = TOKEN === 'demo' || location.protocol === 'file:';
 
 const TITULOS = {
+  inicio: ['Ferramentas', 'Escolha o que vamos fazer agora'],
   central: ['Central', 'Visão geral do notebook ligado pelo cabo'],
   instalacao: ['Instalação ao vivo', 'O log do modo automático, linha a linha'],
   verificacao: ['Verificação', 'AnyDesk, LedVision, LED Tool, logon e programas'],
   acoes: ['Ações', 'Comandos enviados ao notebook'],
   configuracoes: ['Configurações', 'Uma configuração para todas as máquinas e o pendrive pronto'],
-  ajustes: ['Ajustes', 'Este PC, senha de teste e pasta do kit'],
+  simulador: ['Simulador de painel', 'Quantos gabinetes, qual processadora, quanto consome'],
+  projeto: ['Projeto livre', 'Monte a parede e veja receivings, fontes e cabos no lugar'],
+  catalogo: ['Catálogo', 'Gabinete e processadoras usados pelo simulador'],
+  ajustes: ['Ajustes', 'Este PC, senha de teste e kit'],
 };
 const ICONES = {
   ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -22,7 +26,14 @@ const ICONES = {
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------------- Navegacao com transicao ----------------
-let abaAtual = 'central';
+let abaAtual = 'inicio';
+const NOMES_FERR = { notebooks: 'Configurar notebooks', simulador: 'Simulador de painel' };
+function mostrarFerramenta(aba) {
+  const b = $(`#nav button[data-aba="${aba}"]`), ferr = b?.dataset.ferr || '';
+  $$('#nav button[data-ferr]').forEach(x => x.hidden = x.dataset.ferr !== ferr);
+  $('#nav-grupo').textContent = NOMES_FERR[ferr] || ''; $('#nav-grupo').hidden = !ferr;
+  $('#pilula').hidden = ferr !== 'notebooks';
+}
 function irPara(aba) {
   if (aba === abaAtual) return;
   const ordem = Object.keys(TITULOS);
@@ -34,11 +45,13 @@ function irPara(aba) {
   velha.classList.toggle('sai-esq', paraFrente);
   velha.classList.remove('ativa'); nova.classList.add('ativa'); nova.classList.remove('sai-esq');
   $$('#nav button').forEach(b => b.classList.toggle('ativo', b.dataset.aba === aba));
-  moverIndicador();
+  mostrarFerramenta(aba); moverIndicador();
   const topo = $('.topo'); topo.classList.add('troca');
   setTimeout(() => { $('#titulo').textContent = TITULOS[aba][0]; $('#subtitulo').textContent = TITULOS[aba][1]; topo.classList.remove('troca'); }, 220);
   abaAtual = aba;
   if (aba === 'configuracoes') carregarConfig();
+  if (aba === 'simulador' || aba === 'catalogo') window.Simulador?.abrir(aba);
+  if (aba === 'projeto') window.Projeto?.abrir();
   if (aba === 'instalacao') { naoLidas = 0; badge('#badge-log', 0); if ($('#auto-rolar').checked) rolarFim(); }
 }
 function moverIndicador() {
@@ -47,9 +60,13 @@ function moverIndicador() {
   ind.style.transform = `translateY(${b.offsetTop}px)`; ind.style.height = b.offsetHeight + 'px';
 }
 $$('#nav button').forEach(b => b.addEventListener('click', () => irPara(b.dataset.aba)));
+$$('.ferr[data-abre]').forEach(b => b.addEventListener('click', () => irPara(b.dataset.abre)));
+mostrarFerramenta('inicio');
 window.addEventListener('resize', moverIndicador);
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey && e.key >= '1' && e.key <= '6') { irPara(Object.keys(TITULOS)[+e.key - 1]); e.preventDefault(); }
+  const vis = $$('#nav button').filter(b => !b.hidden);
+  if (e.ctrlKey && e.key >= '1' && e.key <= '9' && vis[+e.key - 1]) { irPara(vis[+e.key - 1].dataset.aba); e.preventDefault(); }
+  if (e.key === 'Escape' && !document.querySelector('.modal.aberto') && abaAtual !== 'inicio') irPara('inicio');
 });
 
 function badge(sel, n) { const b = $(sel); b.textContent = n > 99 ? '99+' : n; b.classList.toggle('mostra', n > 0); }
@@ -126,7 +143,6 @@ let cfgAtual = null, pendriveSel = '', modoPendrive = 'oficial';
 async function carregarConfig() {
   const r = await api('/api/acao', { acao: 'lerConfig' });
   const c = r?.config; cfgAtual = c; if (!c) return;
-  $('#cfg-pasta').textContent = c.pasta || 'Nenhuma pasta escolhida (a instaladores-locais).';
   for (const i of form.querySelectorAll('input')) {
     i.classList.remove('mudou');
     if (i.type === 'password') { i.value = ''; i.placeholder = c[i.dataset.senha] ? '•••••••• definida (vazio = manter)' : 'não definida'; }
@@ -140,7 +156,7 @@ async function carregarConfig() {
   badge('#badge-cfg', falta.length ? 1 : 0);
   const progs = c.programas || [], ok = progs.filter(p => p.arquivo).length;
   $('#inst-tag').textContent = `${ok} de ${progs.length}`; $('#inst-tag').className = 'tag ' + (ok === progs.length && ok ? 'ok' : 'warn');
-  $('#lista-inst').innerHTML = progs.map(p => `<li><i class="ponto ${p.arquivo ? 'ok' : 'erro'}"></i>${esc(p.nome)}<small>${p.arquivo ? esc(p.arquivo) + ' · ' + p.mb + ' MB' : 'faltando'}</small></li>`).join('') || '<li class="nota">Escolha a pasta de configurações.</li>';
+  $('#lista-inst').innerHTML = progs.map(p => `<li><i class="ponto ${p.arquivo ? 'ok' : 'erro'}"></i>${esc(p.nome)}<small>${p.arquivo ? esc(p.arquivo) + ' · ' + p.mb + ' MB · ' + esc(p.origem) + ' · ' + esc(p.data) : 'não encontrei (coloque em Downloads)'}</small></li>`).join('');
 }
 function exemploNome() {
   const p = form.prefixo.value.trim().toUpperCase();
@@ -156,6 +172,7 @@ form.addEventListener('submit', async e => {
   if (r?.ok) carregarConfig();
 });
 $('#btn-recarregar-cfg').addEventListener('click', carregarConfig);
+$('#btn-procurar-inst').addEventListener('click', carregarConfig);
 $$('#modo-pendrive button').forEach(b => b.addEventListener('click', () => {
   $$('#modo-pendrive button').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo'); modoPendrive = b.dataset.m;
   $('#modo-nota').textContent = modoPendrive === 'teste'
@@ -317,6 +334,7 @@ function aplicar(e) {
   // Conexao
   const on = !!e.conectado;
   $('#pilula').className = 'pilula ' + (on ? 'on' : 'off');
+  $('#ferr-note-status').textContent = on ? `Conectado · ${e.info?.nome || e.alvo || ''}` : `Nenhum notebook no cabo · ${(e.maquinas || []).length} na lista`;
   $('#pilula span').textContent = on ? (e.info?.nome ? `Conectado · ${e.info.nome}` : 'Conectado') : 'Notebook não conectado';
   $('#heroi').classList.toggle('on', on);
   $('#h-nome').textContent = on ? (e.info?.nome || 'Conectando…') : 'Não conectado';
@@ -335,8 +353,11 @@ function aplicar(e) {
   $('#pc-desc').textContent = pcOk ? `Servidor da rede do cabo no adaptador “${e.pc.adaptador}” (192.168.50.1).` : 'Falta: ' + (e.pc?.falta || []).join('; ') + '. Clique em Configurar este PC.';
   $('#aj-cred-tag').textContent = e.cred ? 'carregada' : 'faltando'; $('#aj-cred-tag').className = 'tag ' + (e.cred ? 'ok' : 'erro');
   $('#aj-cred').textContent = e.credArq || 'Nenhum arquivo escolhido.';
-  $('#aj-kit-tag').textContent = e.kit ? 'ok' : 'faltando'; $('#aj-kit-tag').className = 'tag ' + (e.kit ? 'ok' : 'warn');
-  $('#aj-kit').textContent = e.kit || 'Nenhuma pasta escolhida.';
+  const ki = e.kitInfo || {}, kitAt = (e.ocupado || []).includes('kit');
+  $('#aj-kit-tag').textContent = kitAt ? 'atualizando' : !e.kit ? 'faltando' : ki.versao ? 'v' + ki.versao : 'ok';
+  $('#aj-kit-tag').className = 'tag ' + (e.kit && !ki.erro ? 'ok' : 'warn');
+  $('#aj-kit').textContent = !e.kit ? 'Sem internet e sem cópia guardada.' : ki.fonte === 'github'
+    ? `GitHub${ki.quando ? ' · conferido ' + ki.quando : ''}${ki.erro ? ' · sem internet agora, usando a cópia' : ''}` : 'Cópia do projeto neste PC (GitHub ainda não respondeu)';
   badge('#badge-aj', (e.cred ? 0 : 1) + (pcOk ? 0 : 1));
   $('#versao').textContent = 'v' + e.versao;
 

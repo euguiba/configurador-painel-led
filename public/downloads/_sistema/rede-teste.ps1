@@ -31,7 +31,10 @@ if ($Desligar) {
     Disable-PSRemoting -Force -WarningAction SilentlyContinue | Out-Null
     Stop-Service WinRM -Force -ErrorAction SilentlyContinue; Set-Service WinRM -StartupType Manual
     Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -ErrorAction SilentlyContinue
-    if ($cabo) {
+    # So devolve o cabo ao automatico se o IP for da rede de teste; IP fixo
+    # colocado a mao (rede do painel) fica como esta
+    $manual = $cabo -and [bool](Get-NetIPAddress -InterfaceIndex $cabo.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -eq 'Manual' -and $_.IPAddress -notlike '192.168.50.*' })
+    if ($cabo -and -not $manual) {
         Remove-NetIPAddress -InterfaceIndex $cabo.ifIndex -Confirm:$false -ErrorAction SilentlyContinue
         Set-NetIPInterface -InterfaceIndex $cabo.ifIndex -Dhcp Enabled -ErrorAction SilentlyContinue
     }
@@ -59,8 +62,14 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
 Remove-Item $VigiaIp -Force -ErrorAction SilentlyContinue
 Get-NetIPAddress -IPAddress '192.168.50.2' -ErrorAction SilentlyContinue | Where-Object PrefixOrigin -eq 'Manual' | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
 # Todo adaptador de cabo pede IP automatico (padrao do Windows): o Armagedon responde
+# EXCETO se alguem colocou um IP fixo a mao (ex.: rede da processadora do
+# painel): esse IP e do tecnico e nunca e trocado por este script.
+function Test-IpManual($idx) { [bool](Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -eq 'Manual' -and $_.IPAddress -notlike '192.168.50.*' }) }
 Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.MediaType -eq '802.3' } |
-    ForEach-Object { Set-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction SilentlyContinue }
+    ForEach-Object {
+        if (Test-IpManual $_.ifIndex) { T "Cabo '$($_.Name)' com IP fixo do tecnico: mantido." Yellow }
+        else { Set-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction SilentlyContinue }
+    }
 & ipconfig.exe /renew *>$null
 # Senha temporaria na conta Global (o Windows nao aceita acesso remoto sem
 # senha) mantendo o logon automatico

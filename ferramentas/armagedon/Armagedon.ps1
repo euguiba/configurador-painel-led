@@ -92,18 +92,107 @@ function Set-Credencial([string]$arq) {
     } catch { }
 }
 
-function Initialize-Cfg {
+# Tudo o que o Armagedon usa fica com ele (nada de escolher pasta):
+#   %APPDATA%\Armagedon\config        -> config-local.json e rede-teste.json
+#   %LOCALAPPDATA%\Armagedon\kit      -> kit baixado do GitHub (main)
+#   %LOCALAPPDATA%\Armagedon\Instaladores -> lugar extra para instaladores
+$script:PastaConfig = Join-Path $script:PastaCfg 'config'
+$script:PastaLocal  = Join-Path $env:LOCALAPPDATA 'Armagedon'
+$script:PastaKit    = Join-Path $script:PastaLocal 'kit'
+$script:PastaInst   = Join-Path $script:PastaLocal 'Instaladores'
+$script:Repo        = 'euguiba/configurador-painel-led'
+New-Item -ItemType Directory -Path $script:PastaConfig, $script:PastaKit, $script:PastaInst -Force | Out-Null
+
+# Pastas instaladores-locais conhecidas (repositorio do projeto neste PC)
+function Get-PastasLocais {
+    $c = @((Find-Acima 'instaladores-locais'),
+           (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'configurador-painel-led\instaladores-locais'),
+           (Join-Path $env:USERPROFILE 'configurador-painel-led\instaladores-locais'))
     $cfg = Get-Cfg
-    $arq = if ($cfg.RedeTeste -and (Test-Path -LiteralPath $cfg.RedeTeste)) { $cfg.RedeTeste } else { Find-Acima 'instaladores-locais\rede-teste.json' }
-    Set-Credencial $arq
-    $kit = if ($cfg.Kit -and (Test-Path -LiteralPath (Join-Path $cfg.Kit 'ConfiguradorPainelLED.ps1'))) { $cfg.Kit } else {
-        $k = Find-Acima 'public\downloads\ConfiguradorPainelLED.ps1'; if ($k) { Split-Path $k } else { '' } }
-    $script:S.Kit = $kit
-    $pc = if ($cfg.PastaConfig -and (Test-Path -LiteralPath $cfg.PastaConfig)) { $cfg.PastaConfig }
-          elseif ($arq) { Split-Path $arq } else { Find-Acima 'instaladores-locais' }
-    $script:S.PastaConfig = [string]$pc
+    if ($cfg.PastaConfig) { $c += [string]$cfg.PastaConfig }
+    if ($cfg.RedeTeste) { $c += (Split-Path ([string]$cfg.RedeTeste)) }
+    @($c | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | ForEach-Object { (Resolve-Path -LiteralPath $_).Path } | Select-Object -Unique)
+}
+
+function Initialize-Cfg {
+    # Primeira vez: traz a configuracao que ja existia (instaladores-locais)
+    foreach ($nome in 'config-local.json', 'rede-teste.json') {
+        $dest = Join-Path $script:PastaConfig $nome
+        if (Test-Path -LiteralPath $dest) { continue }
+        $orig = Get-PastasLocais | ForEach-Object { Join-Path $_ $nome } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($orig) { Copy-Item -LiteralPath $orig $dest; Add-Aviso "Configuracao importada: $nome" 'info' }
+    }
+    Set-Credencial (Join-Path $script:PastaConfig 'rede-teste.json')
+    $script:S.PastaConfig = $script:PastaConfig
+    Update-KitLocal
     Update-Pendrives
     Save-Cfg
+}
+
+# ---------------------------------------------------------------------
+# Kit: sempre o mais novo do GitHub (main). Copia guardada para usar sem
+# internet; o repositorio local so e usado se nunca houve download.
+# ---------------------------------------------------------------------
+$script:S.KitInfo = @{ fonte = ''; versao = ''; quando = ''; erro = '' }
+function Get-VersaoKit([string]$pasta) {
+    try { [string](Get-Content (Join-Path $pasta 'versao.json') -Raw -Encoding UTF8 | ConvertFrom-Json).versao } catch { '' }
+}
+function Update-KitLocal {
+    if (Test-Path (Join-Path $script:PastaKit 'GO.cmd')) {
+        $script:S.Kit = $script:PastaKit
+        $m = Get-Item (Join-Path $script:PastaKit '.manifesto.json') -ErrorAction SilentlyContinue
+        $script:S.KitInfo = @{ fonte = 'github'; versao = (Get-VersaoKit $script:PastaKit); quando = $(if ($m) { $m.LastWriteTime.ToString('dd/MM HH:mm') } else { '' }); erro = $script:S.KitInfo.erro }
+    } else {
+        $k = Find-Acima 'public\downloads\ConfiguradorPainelLED.ps1'
+        $script:S.Kit = if ($k) { Split-Path $k } else { '' }
+        $script:S.KitInfo = @{ fonte = $(if ($k) { 'local' } else { '' }); versao = $(if ($k) { Get-VersaoKit (Split-Path $k) } else { '' }); quando = ''; erro = $script:S.KitInfo.erro }
+    }
+}
+
+$script:TrabSincKit = {
+    param($repo, $dest)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $h = @{ 'User-Agent' = 'Armagedon' }
+    $arv = Invoke-RestMethod "https://api.github.com/repos/$repo/git/trees/main?recursive=1" -Headers $h -TimeoutSec 25
+    $itens = @($arv.tree | Where-Object { $_.type -eq 'blob' -and $_.path -like 'public/downloads/*' -and $_.path -notlike '*.zip' })
+    if (-not ($itens | Where-Object { $_.path -eq 'public/downloads/GO.cmd' })) { throw 'O GitHub nao devolveu o kit (falta o GO.cmd).' }
+    $arqMan = Join-Path $dest '.manifesto.json'
+    $man = @{}; try { (Get-Content $arqMan -Raw -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $man[$_.Name] = [string]$_.Value } } catch { }
+    $novos = 0; $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'Armagedon'
+    foreach ($i in $itens) {
+        $rel = $i.path.Substring('public/downloads/'.Length)
+        $local = Join-Path $dest ($rel -replace '/', '\')
+        if ($man[$rel] -eq $i.sha -and (Test-Path -LiteralPath $local)) { continue }
+        New-Item -ItemType Directory -Path (Split-Path $local) -Force | Out-Null
+        $url = "https://raw.githubusercontent.com/$repo/main/" + (($i.path -split '/' | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/')
+        $tmp = "$local.baixando"
+        $wc.DownloadFile($url, $tmp)
+        Move-Item -LiteralPath $tmp $local -Force
+        $man[$rel] = $i.sha; $novos++
+    }
+    # Arquivos que sairam do kit tambem saem da copia
+    $validos = @($itens | ForEach-Object { ($_.path.Substring('public/downloads/'.Length)) -replace '/', '\' })
+    Get-ChildItem $dest -Recurse -File | Where-Object { $_.Name -ne '.manifesto.json' } | ForEach-Object {
+        $rel = $_.FullName.Substring($dest.TrimEnd('\').Length + 1)
+        if ($validos -notcontains $rel) { Remove-Item -LiteralPath $_.FullName -Force; $man.Remove(($rel -replace '\\', '/')) }
+    }
+    $man | ConvertTo-Json | Set-Content $arqMan -Encoding UTF8
+    (Get-Item $arqMan).LastWriteTime = Get-Date
+    return $novos
+}
+
+# Baixa o kit e depois roda $Depois (ou so atualiza). Sem internet: usa a copia.
+function Sync-Kit([scriptblock]$Depois) {
+    $ok = Start-Tarefa -Chave 'kit' -Trabalho $script:TrabSincKit -Argumentos @($script:Repo, $script:PastaKit) -Fim {
+        param($r, $e)
+        $script:S.KitInfo.erro = [string]$e
+        Update-KitLocal
+        if ($e) { Add-Aviso "Nao consegui atualizar o kit pelo GitHub ($e). Usando a copia guardada." 'warn' }
+        elseif ([int]$r[-1] -gt 0) { Add-Aviso "Kit atualizado do GitHub: $($r[-1]) arquivo(s) novo(s), versao $($script:S.KitInfo.versao)." 'ok' }
+        if ($script:DepoisKit) { $d = $script:DepoisKit; $script:DepoisKit = $null; & $d }
+    }
+    if ($Depois) { $script:DepoisKit = $Depois }
+    return $ok
 }
 
 # ---------------------------------------------------------------------
@@ -115,6 +204,25 @@ $script:ProgramasEsperados = @(
     @{ Nome = 'NovaLCT'; Arquivo = 'NovaLCT*.exe' }, @{ Nome = 'LED Tool'; Arquivo = 'LEDTool*.exe' },
     @{ Nome = 'LEDBatchController'; Arquivo = 'LEDBatchController*.exe' })
 
+# Onde procurar instaladores: Downloads, area de trabalho, instaladores-locais
+# e a pasta do proprio Armagedon. Vale o arquivo mais NOVO de cada programa.
+function Get-FontesInstaladores {
+    @(@($script:PastaInst) + (Get-PastasLocais) + @(
+        (Join-Path $env:USERPROFILE 'Downloads'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:PUBLIC 'Desktop')) |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+}
+function Find-Instaladores {
+    $fontes = Get-FontesInstaladores
+    foreach ($p in $script:ProgramasEsperados) {
+        $a = $fontes | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $p.Arquivo -File -ErrorAction SilentlyContinue } |
+             Where-Object { $_.Length -gt 100KB -and $_.Name -notmatch '\.baixando$|\(\d+\)\.exe$' } |
+             Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        @{ nome = $p.Nome; padrao = $p.Arquivo; arquivo = $(if ($a) { $a.Name } else { '' }); caminho = $(if ($a) { $a.FullName } else { '' })
+           origem = $(if ($a) { Split-Path $a.DirectoryName -Leaf } else { '' })
+           data = $(if ($a) { $a.LastWriteTime.ToString('dd/MM/yyyy') } else { '' }); mb = $(if ($a) { [Math]::Round($a.Length / 1MB) } else { 0 }) }
+    }
+}
+
 function Read-JsonArq([string]$arq) {
     $o = [ordered]@{}
     if ($arq -and (Test-Path -LiteralPath $arq)) {
@@ -125,27 +233,23 @@ function Read-JsonArq([string]$arq) {
 function Get-Valor($o, [string]$k) { $v = [string]$o[$k]; if ($v -match '^COLOQUE') { '' } else { $v.Trim() } }
 
 function Get-ConfigLote {
-    $pasta = $script:S.PastaConfig
-    if (-not $pasta -or -not (Test-Path -LiteralPath $pasta)) { return @{ pasta = ''; existe = $false } }
+    $pasta = $script:PastaConfig
     $c = Read-JsonArq (Join-Path $pasta 'config-local.json')
     $r = Read-JsonArq (Join-Path $pasta 'rede-teste.json')
-    $progs = foreach ($p in $script:ProgramasEsperados) {
-        $a = Get-ChildItem -LiteralPath $pasta -Filter $p.Arquivo -File -ErrorAction SilentlyContinue | Select-Object -First 1
-        @{ nome = $p.Nome; arquivo = $(if ($a) { $a.Name } else { '' }); mb = $(if ($a) { [Math]::Round($a.Length / 1MB) } else { 0 }) }
-    }
     @{
         pasta = $pasta; existe = $true
         wifiNome = (Get-Valor $c 'WifiNome'); prefixo = (Get-Valor $c 'PrefixoNome')
         hora = $(if (Get-Valor $c 'HoraAtualizacao') { Get-Valor $c 'HoraAtualizacao' } else { '00:30' })
         anydeskDefinida = [bool](Get-Valor $c 'AnyDeskSenha'); wifiSenhaDefinida = [bool](Get-Valor $c 'WifiSenha')
         senhaTesteDefinida = [bool](Get-Valor $r 'SenhaTeste')
-        programas = @($progs)
+        programas = @(Find-Instaladores | ForEach-Object { $x = $_.Clone(); $x.Remove('caminho'); $x })
+        fontes = @(Get-FontesInstaladores)
+        kit = $script:S.KitInfo
     }
 }
 
 function Save-ConfigLote($p) {
-    $pasta = $script:S.PastaConfig
-    if (-not $pasta -or -not (Test-Path -LiteralPath $pasta)) { return @{ ok = $false; msg = 'Escolha antes a pasta de configuracoes (a instaladores-locais).' } }
+    $pasta = $script:PastaConfig
     $hora = ([string]$p.hora).Trim()
     if ($hora -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { return @{ ok = $false; msg = 'Horario de atualizacao invalido: use HH:MM, por exemplo 00:30.' } }
     $prefixo = ([string]$p.prefixo).Trim().ToUpper()
@@ -189,28 +293,40 @@ function Update-Pendrives {
     })
 }
 
-# Monta o pendrive: kit + Instaladores + config-local.json (+ rede-teste no de TESTE).
-# Nao apaga nada do usuario; so tira do pendrive OFICIAL o que e de teste.
+# Monta o pendrive: kit + Instaladores (o mais novo de cada) + config-local.json
+# (+ rede-teste no de TESTE). Nao apaga nada do usuario; tira do pendrive as
+# versoes velhas dos instaladores e, no OFICIAL, o que e de teste.
 $script:TrabMontar = {
-    param($kit, $pastaCfg, $unidade, $modo, $versao)
+    param($kit, $instaladores, $pastaCfg, $unidade, $modo, $versao)
     $raiz = "$unidade\"
     if (-not (Test-Path $raiz)) { throw "O pendrive $unidade nao esta mais plugado." }
+    if (-not (Test-Path (Join-Path $kit 'GO.cmd'))) { throw 'Kit nao encontrado (sem internet e sem copia guardada).' }
     $log = New-Object Collections.ArrayList
     $soTeste = @('TESTE-REDE.cmd', 'rede-teste.ps1', 'rede-teste.json')
-    $fora = @('*.zip', 'config-local.exemplo.json', 'config-local.json', 'rede-teste.json')
+    $fora = @('*.zip', 'config-local.exemplo.json', 'config-local.json', 'rede-teste.json', '.manifesto.json', '*.baixando')
     if ($modo -ne 'teste') { $fora += $soTeste }
     & robocopy.exe $kit $raiz /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XF @fora /XD diagnostico Backups Inventario | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar o kit (robocopy codigo $LASTEXITCODE). O pendrive tem espaco?" }
     [void]$log.Add('kit copiado')
     $inst = Join-Path $raiz 'Instaladores'
-    & robocopy.exe $pastaCfg $inst *.exe *.msi /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar os instaladores (robocopy codigo $LASTEXITCODE). O pendrive tem espaco?" }
-    [void]$log.Add("$(@(Get-ChildItem $inst -File -ErrorAction SilentlyContinue).Count) instalador(es)")
+    New-Item -ItemType Directory -Path $inst -Force | Out-Null
+    $n = 0
+    foreach ($i in $instaladores) {
+        if (-not $i.caminho) { continue }
+        # Versoes antigas do mesmo programa saem do pendrive
+        Get-ChildItem $inst -Filter $i.padrao -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $i.arquivo } | Remove-Item -Force
+        $dest = Join-Path $inst $i.arquivo
+        $orig = Get-Item -LiteralPath $i.caminho
+        $ja = Get-Item -LiteralPath $dest -ErrorAction SilentlyContinue
+        if (-not $ja -or $ja.Length -ne $orig.Length -or $ja.LastWriteTime -ne $orig.LastWriteTime) { Copy-Item -LiteralPath $orig.FullName $dest -Force }
+        $n++
+    }
+    [void]$log.Add("$n instalador(es)")
     $cfgArq = Join-Path $pastaCfg 'config-local.json'
     if (Test-Path $cfgArq) { Copy-Item $cfgArq $raiz -Force; [void]$log.Add('config-local.json') } else { [void]$log.Add('SEM config-local.json') }
     if ($modo -eq 'teste') {
         $rt = Join-Path $pastaCfg 'rede-teste.json'
-        if (-not (Test-Path $rt)) { throw 'Pendrive de TESTE precisa do rede-teste.json (defina a senha de teste).' }
+        if (-not (Test-Path $rt)) { throw 'Pendrive de TESTE precisa da senha de teste (aba Configuracoes).' }
         Copy-Item $rt $raiz -Force; [void]$log.Add('rede de teste')
     } else {
         foreach ($x in @((Join-Path $raiz 'TESTE-REDE.cmd'), (Join-Path $raiz 'rede-teste.json'), (Join-Path $raiz '_sistema\rede-teste.ps1'))) {
@@ -218,12 +334,12 @@ $script:TrabMontar = {
         }
     }
     New-Item -ItemType Directory -Path (Join-Path $raiz '_sistema') -Force | Out-Null
-    [ordered]@{ Modo = $modo; MontadoEm = (Get-Date -Format 'dd/MM/yyyy HH:mm'); PorArmagedon = $versao } | ConvertTo-Json |
+    $vk = try { [string](Get-Content (Join-Path $kit 'versao.json') -Raw | ConvertFrom-Json).versao } catch { '' }
+    [ordered]@{ Modo = $modo; Kit = $vk; MontadoEm = (Get-Date -Format 'dd/MM/yyyy HH:mm'); PorArmagedon = $versao } | ConvertTo-Json |
         Set-Content (Join-Path $raiz '_sistema\pendrive.json') -Encoding UTF8
-    if (-not (Test-Path (Join-Path $raiz 'GO.cmd'))) { throw 'O GO.cmd nao chegou ao pendrive. A pasta do kit esta certa?' }
-    return ($log -join ', ')
-}
-# ---------------------------------------------------------------------
+    if (-not (Test-Path (Join-Path $raiz 'GO.cmd'))) { throw 'O GO.cmd nao chegou ao pendrive.' }
+    return "kit $vk, " + ($log -join ', ')
+}# ---------------------------------------------------------------------
 # Trabalho em segundo plano
 # ---------------------------------------------------------------------
 $script:Pool = [runspacefactory]::CreateRunspacePool(1, 6); $script:Pool.Open()
@@ -466,16 +582,7 @@ function Invoke-Acao($p) {
                 if ($script:S.Cred) { Add-Aviso 'Senha de teste carregada.' 'ok' } else { Add-Aviso 'Esse arquivo nao tem o campo SenhaTeste.' 'erro' }
             })
         }
-        'escolherKit' {
-            return (Start-Escolha 'Pasta do kit: escolha o ConfiguradorPainelLED.ps1 dentro dela' 'ConfiguradorPainelLED.ps1|ConfiguradorPainelLED.ps1' $script:S.Kit -Fim {
-                param($r, $e)
-                $arq = @($r) | Where-Object { $_ } | Select-Object -First 1
-                if ($e) { Add-Aviso "Escolher pasta do kit: $e" 'erro'; return }
-                if (-not $arq) { Add-Aviso 'Nenhuma pasta escolhida.' 'info'; return }
-                $script:S.Kit = Split-Path ([string]$arq); Save-Cfg
-                Add-Aviso "Pasta do kit: $($script:S.Kit)" 'ok'
-            })
-        }        'painel' {
+        'painel' {
             if (Update-Painel) { return @{ ok = $true; msg = 'Verificando (o AnyDesk pode levar ate 15 s)...' } }
             return @{ ok = $false; msg = 'A verificacao ja esta rodando.' }
         }
@@ -546,34 +653,33 @@ function Invoke-Acao($p) {
         }
         'lerConfig' { return @{ ok = $true; msg = ''; config = (Get-ConfigLote) } }
         'salvarConfig' { return (Save-ConfigLote $p) }
-        'escolherPastaConfig' {
-            return (Start-Escolha 'Pasta de configuracoes: escolha qualquer arquivo dentro dela (ex.: config-local.json)' 'Configuracoes e instaladores|*.json;*.exe;*.msi|Todos|*.*' $script:S.PastaConfig -Fim {
-                param($r, $e)
-                $arq = @($r) | Where-Object { $_ } | Select-Object -First 1
-                if ($e) { Add-Aviso "Escolher pasta: $e" 'erro'; return }
-                if (-not $arq) { Add-Aviso 'Nenhuma pasta escolhida.' 'info'; return }
-                $script:S.PastaConfig = Split-Path ([string]$arq)
-                $rt = Join-Path $script:S.PastaConfig 'rede-teste.json'
-                if (Test-Path $rt) { Set-Credencial $rt }
-                Save-Cfg; Add-Aviso "Pasta de configuracoes: $($script:S.PastaConfig)" 'ok'
-            })
+        'atualizarKit' {
+            $ok = Sync-Kit
+            return @{ ok = [bool]$ok; msg = $(if ($ok) { 'Buscando o kit mais novo no GitHub...' } else { 'O kit ja esta sendo atualizado.' }) }
         }
         'atualizarPendrives' { Update-Pendrives; return @{ ok = $true; msg = '' } }
         'montarPendrive' {
             $u = [string]$p.unidade; $modo = $(if ($p.modo -eq 'teste') { 'teste' } else { 'oficial' })
             if (-not (@($script:S.Pendrives) | Where-Object { $_.unidade -eq $u })) { return @{ ok = $false; msg = 'Esse pendrive nao esta na lista. Plugue e atualize.' } }
-            if (-not $script:S.Kit) { return @{ ok = $false; msg = 'Escolha a pasta do kit na aba Ajustes.' } }
-            if (-not $script:S.PastaConfig) { return @{ ok = $false; msg = 'Escolha a pasta de configuracoes.' } }
-            $ok = Start-Tarefa -Chave 'montar' -Trabalho $script:TrabMontar -Argumentos @($script:S.Kit, $script:S.PastaConfig, $u, $modo, $script:Versao) -Fim {
-                param($r, $e)
-                Update-Pendrives
-                if ($e) { Add-Aviso "Montar pendrive: $e" 'erro' } else { Add-Aviso "Pendrive pronto: $($r[-1])." 'ok' }
+            if ($script:S.Ocupado['montar'] -or $script:S.Ocupado['kit']) { return @{ ok = $false; msg = 'Ja existe um pendrive sendo montado.' } }
+            $script:MontarPedido = @{ u = $u; modo = $modo }
+            $script:S.Ocupado['montar'] = $true
+            # 1) kit mais novo do GitHub  2) instaladores mais novos  3) copia
+            $ok = Sync-Kit -Depois {
+                $pd = $script:MontarPedido; $script:S.Ocupado['montar'] = $false
+                $inst = @(Find-Instaladores)
+                $ok2 = Start-Tarefa -Chave 'montar' -Trabalho $script:TrabMontar -Argumentos @($script:S.Kit, $inst, $script:PastaConfig, $pd.u, $pd.modo, $script:Versao) -Fim {
+                    param($r, $e)
+                    Update-Pendrives
+                    if ($e) { Add-Aviso "Montar pendrive: $e" 'erro' } else { Add-Aviso "Pendrive pronto: $($r[-1])." 'ok' }
+                }
+                if (-not $ok2) { Add-Aviso 'Nao consegui iniciar a montagem.' 'erro' }
             }
-            return @{ ok = [bool]$ok; msg = $(if ($ok) { "Montando o pendrive $u ($modo)... pode levar alguns minutos." } else { 'Ja existe um pendrive sendo montado.' }) }
-        }
-        'enviarConfig' {
+            if (-not $ok) { $script:S.Ocupado['montar'] = $false; return @{ ok = $false; msg = 'O kit esta sendo atualizado, tente de novo em instantes.' } }
+            return @{ ok = $true; msg = "Buscando o kit mais novo e montando o pendrive $u ($modo)..." }
+        }        'enviarConfig' {
             $m = Test-Pronto; if ($m) { return @{ ok = $false; msg = $m } }
-            $arq = Join-Path $script:S.PastaConfig 'config-local.json'
+            $arq = Join-Path $script:PastaConfig 'config-local.json'
             if (-not (Test-Path $arq)) { return @{ ok = $false; msg = 'Ainda nao existe config-local.json: salve a configuracao primeiro.' } }
             return (Send-Itens @(@{ Local = $arq; Sub = '' }) ([string]$p.destino))
         }
@@ -621,7 +727,7 @@ function Get-Estado($q) {
         versao = $script:Versao
         conectado = $script:S.Conectado; info = $script:S.Info; pc = $script:S.Pc
         cred = $script:S.Cred; credArq = $script:S.CredArq; kit = $script:S.Kit; pastaDiag = $script:PastaDiag
-        pastaConfig = $script:S.PastaConfig; pendrives = @($script:S.Pendrives)
+        pastaConfig = $script:PastaConfig; kitInfo = $script:S.KitInfo; pendrives = @($script:S.Pendrives)
         alvo = $script:S.Alvo; maquinas = @($script:S.Maquinas); dhcp = $script:S.Dhcp
         etapa = $script:S.Etapa
         painel = @($script:S.Painel); painelEm = $script:S.PainelEm
@@ -679,6 +785,7 @@ function Open-Janela {
 # Laco principal
 # ---------------------------------------------------------------------
 Initialize-Cfg
+[void](Sync-Kit)   # ja abre com o kit mais novo do GitHub
 Update-EstadoPc
 Import-Leases
 Update-Dhcp
