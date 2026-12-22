@@ -803,6 +803,7 @@ function Start-AceitadorDeJanelas {
     $codigo = {
         param($Perfil)
         Add-Type -AssemblyName System.Windows.Forms
+        try { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop; $temUia = $true } catch { $temUia = $false }
 
         Add-Type @"
 using System;
@@ -830,7 +831,7 @@ public class GLWin {
 }
 "@ -ErrorAction SilentlyContinue
 
-        $titulos  = 'Setup|Install|Instal|Plugin|Driver|Wizard|Assistente|NovaLCT|LedVision|AnyDesk|Nova\s*Star|Mars|Smart\s*Module|Visual C\+\+|Seguran|Security|License|Licen|Uninstall|Desinstal|Remove|Remover|LED\s*Tool|LEDBatch|WinPcap|Hikvision|ColorLight|Prolific|PL-?2303|Konica'
+        $titulos  = 'Setup|Install|Instal|Plugin|Driver|Wizard|Assistente|NovaLCT|LedVision|AnyDesk|Nova\s*Star|Mars|Smart\s*Module|Visual C\+\+|Seguran|Security|License|Licen|Uninstall|Desinstal|Remove|Remover|LED\s*Tool|LEDBatch|WinPcap|Hikvision|ColorLight|Prolific|PL-?2303|Konica|McAfee|WebAdvisor|Termos|Terms|Agreement'
 
         # Botoes por PRIORIDADE (o primeiro que existir e estiver habilitado ganha)
         $prioridade = @(
@@ -979,6 +980,58 @@ public class GLWin {
                 foreach ($padrao in $prioridade) {
                     $cand = $botoes | Where-Object { $_.Enab -and $_.Txt -notmatch $evitarRe -and ($_.Txt -replace '\s+$','') -match $padrao } | Select-Object -First 1
                     if ($cand) { $alvo = $cand; break }
+                }
+
+                # 3b) Janela sem botoes classicos do Windows (McAfee, plugin do
+                #     NovaLCT 5.9: telas desenhadas em WPF/Qt/HTML). Usa a
+                #     acessibilidade do Windows (UI Automation) para ler e clicar.
+                if ($temUia -and $botoes.Count -eq 0) {
+                    $chave = "uia|$([int64]$j)"
+                    if (-not $historico.ContainsKey($chave)) { $historico[$chave] = @{ Assinatura=''; Tentativas=0 } }
+                    $hu = $historico[$chave]; $hu.Tentativas++
+                    if ($hu.Tentativas -gt 40) { $abandonadas[[int64]$j] = $true; continue }
+                    try {
+                        $raizUia = [Windows.Automation.AutomationElement]::FromHandle($j)
+                        $ct = [Windows.Automation.AutomationElement]::ControlTypeProperty
+                        $ehMc = ($tituloJ -match 'McAfee|WebAdvisor')
+                        $mudouU = $false
+                        # Caixas: aceite/termos (e, na McAfee, tudo o que for remover)
+                        $condC = New-Object Windows.Automation.PropertyCondition($ct, [Windows.Automation.ControlType]::CheckBox)
+                        foreach ($c in $raizUia.FindAll([Windows.Automation.TreeScope]::Descendants, $condC)) {
+                            $n = [string]$c.Current.Name
+                            if (-not $c.Current.IsEnabled -or $n -match $desmarcarRe) { continue }
+                            if ($ehMc -or $n -match $marcarRe -or $tituloJ -match 'Licen|Termos|Terms|Agreement') {
+                                $tg = $null
+                                if ($c.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$tg) -and $tg.Current.ToggleState -ne 'On') { $tg.Toggle(); $mudouU = $true }
+                            }
+                        }
+                        $condR = New-Object Windows.Automation.PropertyCondition($ct, [Windows.Automation.ControlType]::RadioButton)
+                        foreach ($r in $raizUia.FindAll([Windows.Automation.TreeScope]::Descendants, $condR)) {
+                            $n = [string]$r.Current.Name
+                            if ($n -match $marcarRe -and $n -notmatch $desmarcarRe -and $r.Current.IsEnabled) {
+                                $sp = $null
+                                if ($r.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp) -and -not $sp.Current.IsSelected) { $sp.Select(); $mudouU = $true }
+                            }
+                        }
+                        if (-not $mudouU) {
+                            $condB = New-Object Windows.Automation.OrCondition(
+                                (New-Object Windows.Automation.PropertyCondition($ct, [Windows.Automation.ControlType]::Button)),
+                                (New-Object Windows.Automation.PropertyCondition($ct, [Windows.Automation.ControlType]::Hyperlink)))
+                            $bts = @($raizUia.FindAll([Windows.Automation.TreeScope]::Descendants, $condB) | Where-Object { $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -and ([string]$_.Current.Name).Trim() -notmatch $evitarRe })
+                            $prioU = @($prioridade) + @('^(Remover|Remove|Desinstalar|Uninstall)\b', '^(Instalar|Install)\b', '^(Concordo|Aceitar|Accept|Agree)\b')
+                            $alvoU = $null
+                            foreach ($padrao in $prioU) {
+                                $alvoU = $bts | Where-Object { ([string]$_.Current.Name).Trim() -match $padrao } | Select-Object -First 1
+                                if ($alvoU) { break }
+                            }
+                            if ($alvoU) {
+                                $ip = $null
+                                if ($alvoU.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke() }
+                                $hu.Tentativas = [Math]::Min($hu.Tentativas, 20)
+                            }
+                        }
+                    } catch { }
+                    continue
                 }
 
                 # Anti-loop: assinatura da tela (titulo + botoes + textos).
@@ -1338,6 +1391,12 @@ function Remove-ProgramaFabrica {
         if ($cmd -match '^"([^"]+)"\s*(.*)$')      { $exe = $Matches[1]; $argsCmd = $Matches[2] }
         elseif ($cmd -match '^(\S+\.exe)\s*(.*)$') { $exe = $Matches[1]; $argsCmd = $Matches[2] }
         $tipo = Get-TipoDesinstalador -Cmd $cmd -Exe $exe
+        # McAfee/antivirus ignoram o modo silencioso: esperar 3 min escondido
+        # e depois o winget so atrasava (a "trava" de 1-2 min). Vai direto para a
+        # janela visivel, que o aceitador clica (UI Automation).
+        if ($Programa.Fabricante -eq 'Antivirus' -and $tipo -ne 'MSI' -and -not $Assistido) {
+            return (Remove-ProgramaFabrica -Programa $Programa -Assistido)
+        }
 
         if ($tipo -eq 'MSI') {
             $codigo = ([regex]::Match($cmd, '\{[0-9A-Fa-f\-]{36}\}')).Value
