@@ -1570,8 +1570,13 @@ function Invoke-RemoverMcAfee {
         # Removedor oficial (MCPR.exe), quando estiver na pasta Instaladores do pendrive.
         $pasta = Join-Path $script:Pasta 'Instaladores'
         $mcpr = Get-ChildItem -Path $pasta -Filter 'MCPR*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($mcpr) {
-            Write-Log 'Abrindo o removedor oficial da McAfee (MCPR). Conclua as etapas na janela que abrir.' 'warn'
+        # O MCPR pede para digitar um codigo na tela: so abre se a McAfee
+        # ainda estiver instalada depois da remocao normal.
+        $aindaMc = Test-ProgramaNoRegistro 'McAfee|WebAdvisor|LiveSafe'
+        if ($mcpr -and -not $aindaMc) {
+            Write-Log 'McAfee ja removida: o removedor oficial (MCPR) nao precisa abrir.' 'ok'
+        } elseif ($mcpr) {
+            Write-Log 'A McAfee continua instalada: abrindo o removedor oficial (MCPR). Digite o codigo que ele mostrar e conclua na janela.' 'warn'
             $p = Start-Process $mcpr.FullName -PassThru -ErrorAction Stop
             if (-not $p.WaitForExit(900000)) {
                 Write-Log 'O MCPR continua aberto; conclua a remocao manualmente nessa janela.' 'warn'
