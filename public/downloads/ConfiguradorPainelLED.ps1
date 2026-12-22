@@ -2369,7 +2369,7 @@ function Set-OpcoesCfgLedVision {
     $x = New-Object Xml.XmlDocument
     $x.PreserveWhitespace = $true
     $x.Load($Cfg)
-    $valores = [ordered]@{ '/sysConfig/Language' = 'Portuguese'; '//IsAppAutoRun' = '1'; '//IsAutoPlay' = '1'; '//IsStartMin' = '1' }
+    $valores = [ordered]@{ '/sysConfig/Language' = 'Auto'; '//IsAppAutoRun' = '1'; '//IsAutoPlay' = '1'; '//IsStartMin' = '1' }
     foreach ($xp in $valores.Keys) {
         $nos = $x.SelectNodes($xp)
         if ($nos.Count -eq 0) { Write-Log "   campo $xp nao existe em $Cfg" 'warn' }

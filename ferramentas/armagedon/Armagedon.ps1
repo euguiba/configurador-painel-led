@@ -201,11 +201,12 @@ function Sync-Kit([scriptblock]$Depois) {
 # ---------------------------------------------------------------------
 $script:ProgramasEsperados = @(
     @{ Nome = 'AnyDesk'; Arquivo = 'AnyDesk*.exe' }, @{ Nome = 'LedVision'; Arquivo = 'LEDVISION*.exe' },
-    @{ Nome = 'NovaLCT'; Arquivo = 'NovaLCT*.exe' }, @{ Nome = 'LED Tool'; Arquivo = 'LEDTool*.exe' },
+    @{ Nome = 'NovaLCT'; Arquivo = 'NovaLCT*.exe'; Preferir = '*5.6*' }, @{ Nome = 'LED Tool'; Arquivo = 'LEDTool*.exe' },
     @{ Nome = 'LEDBatchController'; Arquivo = 'LEDBatchController*.exe' })
 
 # Onde procurar instaladores: Downloads, area de trabalho, instaladores-locais
-# e a pasta do proprio Armagedon. Vale o arquivo mais NOVO de cada programa.
+# e a pasta do proprio Armagedon. Vale o arquivo mais NOVO de cada programa,
+# menos o NovaLCT: a 5.6 e a que reconhece as processadoras (as 5.9 nao).
 function Get-FontesInstaladores {
     @(@($script:PastaInst) + (Get-PastasLocais) + @(
         (Join-Path $env:USERPROFILE 'Downloads'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:PUBLIC 'Desktop')) |
@@ -216,7 +217,7 @@ function Find-Instaladores {
     foreach ($p in $script:ProgramasEsperados) {
         $a = $fontes | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $p.Arquivo -File -ErrorAction SilentlyContinue } |
              Where-Object { $_.Length -gt 100KB -and $_.Name -notmatch '\.baixando$|\(\d+\)\.exe$' } |
-             Sort-Object LastWriteTime -Descending | Select-Object -First 1
+             Sort-Object @{ e = { -not ($p.Preferir -and $_.Name -like $p.Preferir) } }, @{ e = 'LastWriteTime'; Descending = $true } | Select-Object -First 1
         @{ nome = $p.Nome; padrao = $p.Arquivo; arquivo = $(if ($a) { $a.Name } else { '' }); caminho = $(if ($a) { $a.FullName } else { '' })
            origem = $(if ($a) { Split-Path $a.DirectoryName -Leaf } else { '' })
            data = $(if ($a) { $a.LastWriteTime.ToString('dd/MM/yyyy') } else { '' }); mb = $(if ($a) { [Math]::Round($a.Length / 1MB) } else { 0 }) }
