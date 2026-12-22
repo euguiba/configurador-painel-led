@@ -202,7 +202,8 @@ function Sync-Kit([scriptblock]$Depois) {
 $script:ProgramasEsperados = @(
     @{ Nome = 'AnyDesk'; Arquivo = 'AnyDesk*.exe' }, @{ Nome = 'LedVision'; Arquivo = 'LEDVISION*.exe' },
     @{ Nome = 'NovaLCT'; Arquivo = 'NovaLCT*.exe'; Preferir = '*5.6*' }, @{ Nome = 'LED Tool'; Arquivo = 'LEDTool*.exe' },
-    @{ Nome = 'LEDBatchController'; Arquivo = 'LEDBatchController*.exe' })
+    @{ Nome = 'LEDBatchController'; Arquivo = 'LEDBatchController*.exe' },
+    @{ Nome = 'Removedor McAfee'; Arquivo = 'MCPR*.exe' })
 
 # Onde procurar instaladores: Downloads, area de trabalho, instaladores-locais
 # e a pasta do proprio Armagedon. Vale o arquivo mais NOVO de cada programa,
